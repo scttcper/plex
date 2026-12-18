@@ -488,7 +488,7 @@ export class SubtitleStream extends MediaPartStream {
   async setSelected(): Promise<void> {
     const parent = this.parent?.deref();
     if (!(parent instanceof MediaPart)) {
-      throw new Error('SubtitleStream must have a parent MediaPart');
+      throw new TypeError('SubtitleStream must have a parent MediaPart');
     }
     await parent.setSelectedSubtitleStream(this);
   }
@@ -782,7 +782,7 @@ export class CommonSenseMedia extends PlexObject {
       d => new AgeRating(this.server, d, undefined, this),
     );
     this.anyGood = data.anyGood;
-    this.id = data.id ? Number.parseInt(String(data.id), 10) : undefined;
+    this.id = parseOptionalNumber(data.id);
     this.key = data.key;
     this.oneLiner = data.oneLiner;
     this.parentalAdvisoryTopics = (data.ParentalAdvisoryTopic ?? []).map(
@@ -805,10 +805,10 @@ export class AgeRating extends PlexObject {
   declare type?: string;
 
   protected _loadData(data: AgeRatingData): void {
-    this.age = data.age ? Number.parseFloat(String(data.age)) : undefined;
+    this.age = parseOptionalNumber(data.age);
     this.ageGroup = data.ageGroup;
-    this.rating = data.rating ? Number.parseFloat(String(data.rating)) : undefined;
-    this.ratingCount = data.ratingCount ? Number.parseInt(String(data.ratingCount), 10) : undefined;
+    this.rating = parseOptionalNumber(data.rating);
+    this.ratingCount = parseOptionalNumber(data.ratingCount);
     this.type = data.type;
   }
 }
@@ -1053,7 +1053,7 @@ export class AudioStream extends MediaPartStream {
   async setSelected(): Promise<void> {
     const parent = this.parent?.deref();
     if (!(parent instanceof MediaPart)) {
-      throw new Error('AudioStream must have a parent MediaPart');
+      throw new TypeError('AudioStream must have a parent MediaPart');
     }
     await parent.setSelectedAudioStream(this);
   }

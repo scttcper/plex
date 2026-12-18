@@ -136,8 +136,10 @@ describe('Shows', () => {
     const [episode] = await season.episodes();
     assertDefined(episode);
     expect(episode.isFullObject).toBeFalsy();
+    expect(episode.isPartialObject).toBe(true);
     await episode.reload();
     expect(episode.isFullObject).toBeTruthy();
+    expect(episode.isPartialObject).toBe(false);
   });
 
   it("should get a episode's season and show", async () => {
