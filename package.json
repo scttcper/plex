@@ -29,6 +29,7 @@
     "build": "tsc",
     "build:docs": "pnpm --filter @ctrl/plex-typedoc exec typedoc --options ../../typedoc.json --tsconfig ../../tsconfig.json",
     "test": "vitest run",
+    "test:unit": "vitest run --tagsFilter unit",
     "bootstraptest": "node --env-file-if-exists=.env scripts/bootstraptest.ts --create-photos",
     "teardowntest": "node --env-file-if-exists=.env scripts/teardowntest.ts",
     "add-media": "node --env-file-if-exists=.env scripts/add-media.ts",

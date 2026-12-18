@@ -1,3 +1,5 @@
+// @module-tag unit
+
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { BASE_HEADERS, setPlexHeaders } from '../src/config.ts';

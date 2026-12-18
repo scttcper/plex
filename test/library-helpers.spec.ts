@@ -1,3 +1,5 @@
+// @module-tag unit
+
 import { describe, expect, it, vi } from 'vitest';
 
 import {

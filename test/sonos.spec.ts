@@ -1,3 +1,5 @@
+// @module-tag unit
+
 import { describe, expect, it, vi } from 'vitest';
 
 import { MyPlexAccount } from '../src/myplex.ts';
