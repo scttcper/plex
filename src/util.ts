@@ -165,3 +165,10 @@ export function parsePlexXml(text: string): Record<string, unknown> {
 
   return xmlParser.parse(text) as Record<string, unknown>;
 }
+
+/** Agent endpoints may return XML or JSON regardless of the requested format. */
+export function readMediaContainer<T>(response: MediaContainer<T> | string): T {
+  return typeof response === 'string'
+    ? (parsePlexXml(response).MediaContainer as T)
+    : response.MediaContainer;
+}

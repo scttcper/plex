@@ -2,7 +2,7 @@ import { FetchError, ofetch } from 'ofetch';
 
 import { AlertListener, type AlertListenerOptions } from './alert.ts';
 import type { AlertTypes } from './alert.types.ts';
-import { fetchItems } from './baseFunctionality.ts';
+import { fetchItems, findItems } from './baseFunctionality.ts';
 import { PlexClient } from './client.ts';
 import { BASE_HEADERS, TIMEOUT, X_PLEX_CONTAINER_SIZE } from './config.ts';
 import { BadRequest, NotFound } from './exceptions.ts';
@@ -20,7 +20,8 @@ import {
 import { Playlist, type CreatePlaylistOptions, type PlaylistContentType } from './playlist.ts';
 import { PlayQueue } from './playqueue.ts';
 import type { CreatePlayQueueOptions, PlayQueueSource } from './playqueue.types.ts';
-import { Agent, SEARCHTYPES } from './search.ts';
+import { Agent, SEARCHTYPES, searchType } from './search.ts';
+import type { AgentData } from './search.types.ts';
 import type {
   ServerAccount,
   ServerIdentity,
@@ -57,7 +58,7 @@ import type {
   PlexTranscodeSessionData,
 } from './session.types.ts';
 import { type SettingResponse, Settings } from './settings.ts';
-import { parsePlexBoolean, encodeBase64, type MediaContainer } from './util.ts';
+import { parsePlexBoolean, encodeBase64, type MediaContainer, readMediaContainer } from './util.ts';
 
 export interface ServerBrowseOptions {
   /** Server-visible path or a ServerPath object returned by browse(). Omit to browse roots. */
@@ -458,13 +459,20 @@ export class PlexServer {
     });
   }
 
-  async agents(mediaType?: number | string) {
+  /** List metadata agents, optionally by media type name or numeric Plex type. */
+  async agents(mediaType?: number | string): Promise<Agent[]> {
     let key = '/system/agents';
-    if (mediaType) {
-      key += `?mediaType=${mediaType}`;
+    if (mediaType !== undefined) {
+      const type = Object.hasOwn(SEARCHTYPES, mediaType) ? searchType(mediaType) : mediaType;
+      key += `?${new URLSearchParams({ mediaType: String(type) })}`;
     }
 
-    return fetchItems<Agent>(this, key, undefined, Agent, this);
+    // Plex JSON collapses repeated Language and MediaType elements to the last entry.
+    const response = await this.query<MediaContainer<{ Agent?: AgentData[] }> | string>({
+      path: key,
+      headers: { accept: 'application/xml' },
+    });
+    return findItems(readMediaContainer(response).Agent, undefined, Agent, this, this, key);
   }
 
   async connect(): Promise<void> {
@@ -616,8 +624,8 @@ export class PlexServer {
     }
 
     const url = this.url(path);
-    if (!url.toString().includes('xml')) {
-      requestHeaders.accept = 'application/json';
+    if (!url.toString().includes('xml') && !requestHeaders.Accept) {
+      requestHeaders.accept ??= 'application/json';
     }
 
     const response = await ofetch<T>(url.toString(), {
