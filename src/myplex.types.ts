@@ -131,6 +131,7 @@ export const Protocol = {
   HTTPS: 'https',
 } as const;
 
+/** @inline */
 export type Protocol = (typeof Protocol)[keyof typeof Protocol];
 
 /** Device from plex.tv `/api/v2/devices`. */
@@ -268,6 +269,7 @@ export interface WatchlistResponse {
   };
 }
 
+/** @inline */
 interface DiscoverGenreData {
   filter: string;
   id: string;

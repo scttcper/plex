@@ -3,6 +3,7 @@
   "entryPoints": ["src/index.ts"],
   "tsconfig": "tsconfig.json",
   "out": "docs",
+  "treatWarningsAsErrors": true,
   "excludePrivate": true,
   "excludeProtected": true,
   "hideGenerator": true

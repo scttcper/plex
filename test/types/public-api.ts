@@ -1,16 +1,85 @@
 import type {
   AccountQueryOptions,
+  ActivityNotification,
+  AlertTypes,
+  ContinueWatchingItemData,
   DiscoveryEntry,
   DownloadOptions,
+  HubDirectory,
+  HubMetadata,
+  LibraryDirectory,
+  LibrarySearchItem,
+  ManagedHubVisibilityChanges,
   MediaDownload,
   MetadataFieldUpdates,
   MetadataTagEditOptions,
   Movie,
   MyPlexAccount,
+  Playable,
+  PlayQueueSource,
+  PlexModelConstructor,
   PlexServer,
+  PlexWebhookPayload,
+  Show,
   StreamUrlOptions,
   discover,
 } from '../../dist/src/index.js';
+
+export async function lookupTypes(server: PlexServer): Promise<void> {
+  const movie: Movie = await server.fetchItem('42', { libtype: 'movie' });
+  const shows: Show[] = await server.fetchItems([1, '2'] as const, { libtype: 'show' });
+  const mixed: LibrarySearchItem[] = await server.fetchItems([1, 2]);
+  const raw: ContinueWatchingItemData[] = await server.continueWatching();
+  const models: LibrarySearchItem[] = await server.continueWatching({ hydrate: true });
+  // @ts-expect-error A type filter is required to guarantee a movie.
+  const unchecked: Movie = await server.fetchItem(1);
+  // @ts-expect-error Playlists have a separate endpoint.
+  await server.fetchItems([1], { libtype: 'playlist' });
+  void [movie, shows, mixed, raw, models, unchecked];
+}
+
+export function modelTypes(movie: Movie, constructor: typeof Movie): void {
+  const model: PlexModelConstructor<Movie> = constructor;
+  const playable: Playable = movie;
+  const source: PlayQueueSource = playable;
+  const changes: ManagedHubVisibilityChanges = { home: false };
+  // @ts-expect-error At least one change must be supplied.
+  const empty: ManagedHubVisibilityChanges = {};
+  void [model, source, changes, empty];
+}
+
+export function directoryTypes(
+  library: LibraryDirectory,
+  hub: HubDirectory,
+  result: HubMetadata,
+): void {
+  const titles: string[] = [library.title, hub.librarySectionTitle, result.title];
+  void titles;
+}
+
+export const playbackWebhook: PlexWebhookPayload = {
+  event: 'media.play',
+  user: true,
+  owner: true,
+  Account: { id: 1, title: 'Owner' },
+  Server: { title: 'Home', uuid: 'server-id' },
+  Player: { title: 'Web', uuid: 'web-id', local: true },
+  Metadata: { type: 'track', title: 'Seventeen', ratingKey: '42', grandparentTitle: 'Ladytron' },
+};
+
+export const serverWebhook: PlexWebhookPayload = {
+  event: 'admin.database.backup',
+  user: false,
+  owner: true,
+  Server: playbackWebhook.Server,
+};
+
+export function webhookTypes(payload: PlexWebhookPayload): void {
+  const title: string | undefined = payload.Metadata?.title;
+  // @ts-expect-error Server events can omit the player.
+  const player: string = payload.Player.title;
+  void [title, player];
+}
 
 // Compile against the published declarations with strict consumer settings; never execute.
 export async function publicApiTypes(
@@ -42,18 +111,21 @@ export async function publicApiTypes(
     pluginOption: 'value',
   };
   const body: ReadableStream<Uint8Array> = await server.stream(movie.getStreamURL(stream));
-  const options: DownloadOptions = { signal: new AbortController().signal, allVersions: true };
+  const { signal } = new AbortController();
+  const options: DownloadOptions = { signal, allVersions: true };
   const downloads: AsyncGenerator<MediaDownload, void> = movie.download(options);
+  const version = movie.media[0]!;
+  const parts: AsyncGenerator<MediaDownload, void> = version.download({ signal });
+  const part: MediaDownload = await version.parts[0]!.download();
+  // @ts-expect-error A selected version cannot request other versions.
+  version.download({ allVersions: true });
   // @ts-expect-error Stream option values must be scalar.
   movie.getStreamURL({ protocol: ['dash'] });
   const discovery: Awaited<ReturnType<typeof discover>> = [] satisfies DiscoveryEntry[];
-  void [structured, legacyResponse, unchecked, body, downloads, discovery];
+  void [structured, legacyResponse, unchecked, body, downloads, parts, part, discovery];
 }
 
-export const activityNotification: Extract<
-  import('../../dist/src/index.js').AlertTypes,
-  { type: 'activity' }
-> = {
+export const activityNotification: ActivityNotification = {
   type: 'activity',
   size: 2,
   ActivityNotification: [
@@ -72,7 +144,7 @@ export const activityNotification: Extract<
       },
     },
   ],
-};
+} satisfies Extract<AlertTypes, { type: 'activity' }>;
 
 export const reachabilityNotification: Extract<
   import('../../dist/src/index.js').AlertTypes,

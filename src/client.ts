@@ -99,7 +99,7 @@ export class ClientTimeline {
   }
 }
 
-type PlayableMedia = Playable | Playlist | PlayQueue;
+export type PlayableMedia = Playable | Playlist | PlayQueue;
 
 interface PlayerContainer {
   MediaContainer?: { Player?: Partial<Player> | Array<Partial<Player>> };

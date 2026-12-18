@@ -161,6 +161,7 @@ export interface FilterChoiceData {
   type: string;
 }
 
+/** @inline */
 export interface FilteringTypeData {
   active?: PlexBoolean;
   key: string;
@@ -171,6 +172,7 @@ export interface FilteringTypeData {
   Sort?: FilteringSortData[];
 }
 
+/** @inline */
 export interface FilteringFilterData {
   filter: string;
   filterType: string;
@@ -179,6 +181,7 @@ export interface FilteringFilterData {
   type: string;
 }
 
+/** @inline */
 export interface FilteringSortData {
   active?: PlexBoolean;
   activeDirection?: string;
@@ -190,6 +193,7 @@ export interface FilteringSortData {
   title: string;
 }
 
+/** @inline */
 export interface FilteringFieldData {
   key: string;
   title: string;
@@ -197,11 +201,13 @@ export interface FilteringFieldData {
   subType?: string;
 }
 
+/** @inline */
 export interface FilteringFieldTypeData {
   type: string;
   Operator?: FilteringOperatorData[];
 }
 
+/** @inline */
 export interface FilteringOperatorData {
   key: string;
   title: string;
