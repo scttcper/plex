@@ -3,6 +3,8 @@
   "compilerOptions": {
     "outDir": "dist",
     "lib": ["ES2025", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "exactOptionalPropertyTypes": false,
     "noPropertyAccessFromIndexSignature": false,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
