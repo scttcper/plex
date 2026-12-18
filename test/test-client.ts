@@ -1,33 +1,53 @@
-import { MyPlexAccount, type PlexServer } from '../src/index.ts';
+import { existsSync } from 'node:fs';
 
-export const username = process.env.PLEX_USERNAME;
-export const password = process.env.PLEX_PASSWORD;
-export const token = process.env.PLEX_TOKEN ?? process.env.PLEXAPI_AUTH_SERVER_TOKEN;
-
-if (!username && !password && !token) {
-  console.error('Test environment variables must be set.');
-  process.exit(1);
-}
+import { MyPlexAccount, PlexServer } from '../src/index.ts';
 
 export async function createAccount(): Promise<MyPlexAccount> {
-  const account = await new MyPlexAccount({
-    baseUrl: 'http://localhost:32400',
+  if (existsSync('.env')) {
+    process.loadEnvFile('.env');
+  }
+  const { PLEX_USERNAME: username, PLEX_PASSWORD: password } = process.env;
+  const token = process.env.PLEX_TOKEN ?? process.env.PLEXAPI_AUTH_SERVER_TOKEN;
+  if (!token && !(username && password)) {
+    throw new Error('Set Plex test credentials in .env or run node --run test:unit.');
+  }
+
+  return new MyPlexAccount({
+    baseUrl: process.env.PLEXAPI_AUTH_SERVER_BASEURL ?? 'http://localhost:32400',
     username,
     password,
     token,
   }).connect();
-  return account;
 }
 
 export async function createClient(): Promise<PlexServer> {
   const account = await createAccount();
-  const resources = await account.resources();
-  const sortedResources = resources.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-  const plex = sortedResources[0];
-  if (!plex) {
-    throw new Error('No servers found');
+  return connectTestServer(account);
+}
+
+export async function connectTestServer(account: MyPlexAccount): Promise<PlexServer> {
+  const { baseUrl } = account;
+  if (!baseUrl) {
+    throw new Error('Missing Plex test server URL.');
   }
 
-  const server = await plex.connect({ timeout: 2000 });
+  // The account may also have players or unrelated servers. Identify the fixture before
+  // sending a token or allowing any test to modify its library.
+  const { machineIdentifier } = await new PlexServer(baseUrl, '', 2000).identity();
+  const resource = (await account.resources()).find(
+    item =>
+      item.owned &&
+      item.provides.split(',').includes('server') &&
+      item.clientIdentifier === machineIdentifier,
+  );
+  if (!machineIdentifier || !resource?.accessToken) {
+    throw new Error('The configured test server must be owned by the Plex test account.');
+  }
+
+  const server = new PlexServer(baseUrl, resource.accessToken, 2000);
+  await server.connect();
+  if (server.machineIdentifier !== machineIdentifier) {
+    throw new Error('Plex test server identity changed during connection.');
+  }
   return server;
 }

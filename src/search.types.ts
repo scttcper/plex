@@ -1,4 +1,5 @@
 import type { UltraBlurColorsData } from './media.types.ts';
+import type { PlexBoolean } from './util.ts';
 
 export interface MatchSearchResult {
   thumb?: string;
@@ -13,12 +14,12 @@ export interface MatchSearchResult {
 }
 
 export interface AgentData {
-  hasAttribution?: boolean;
-  hasPrefs: boolean;
+  hasAttribution?: PlexBoolean;
+  hasPrefs: PlexBoolean;
   identifier: string;
-  primary?: boolean;
+  primary?: PlexBoolean;
   name?: string;
-  id?: number;
+  id?: number | string;
   MediaType?: AgentMediaTypeData | AgentMediaTypeData[];
   Language?: AgentLanguageData | AgentLanguageData[];
 }
@@ -126,19 +127,23 @@ export interface SearchResult {
   Location?: Location[];
 }
 
+/** @inline */
 interface CollectionTagData {
   tag: string;
 }
 
+/** @inline */
 interface Field {
   locked: boolean;
   name: string;
 }
 
+/** @inline */
 interface Location {
   path: string;
 }
 
+/** @inline */
 export interface Media {
   id: number;
   duration: number;
@@ -160,6 +165,7 @@ export interface Media {
   audioProfile?: string;
 }
 
+/** @inline */
 export interface Part {
   id: number;
   key: string;
@@ -180,6 +186,6 @@ export interface AgentLanguageData {
 
 export interface AgentMediaTypeData {
   name?: string;
-  mediaType?: number;
+  mediaType?: number | string;
   Language?: AgentLanguageData | AgentLanguageData[];
 }

@@ -2,9 +2,7 @@ import { buildQueryKey, type QueryParamValue } from '../baseFunctionality.ts';
 import { BadRequest } from '../exceptions.ts';
 import type { PlexServer } from '../server.ts';
 
-/**
- * Base class for all? Plex objects
- */
+/** Base class for objects loaded from a Plex server. */
 export abstract class PlexObject {
   /** xml element tag */
   static TAG: string | null = null;

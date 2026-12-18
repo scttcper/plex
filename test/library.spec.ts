@@ -40,13 +40,6 @@ async function cleanupAddTestLibrary() {
 
 beforeAll(async () => {
   plex = await createClient();
-  await mkdir(TEST_ADD_LIBRARY_HOST_PATH, { recursive: true });
-  await cleanupAddTestLibrary();
-});
-
-afterAll(async () => {
-  await cleanupAddTestLibrary();
-  await rm(TEST_ADD_LIBRARY_HOST_PATH, { recursive: true, force: true });
 });
 
 it('should get all sections', async () => {
@@ -56,24 +49,36 @@ it('should get all sections', async () => {
   expect(sections.some(section => section.type === 'movie')).toBe(true);
 });
 
-it('should create and delete a temporary movie section', async () => {
-  const library = await plex.library();
-  const section = await library.add({
-    name: TEST_ADD_LIBRARY_NAME,
-    type: 'movie',
-    agent: 'tv.plex.agents.movie',
-    scanner: 'Plex Movie',
-    locations: TEST_ADD_LIBRARY_PLEX_PATH,
-    preferences: {
-      enableBIFGeneration: false,
-    },
+describe('temporary movie section', () => {
+  beforeAll(async () => {
+    await mkdir(TEST_ADD_LIBRARY_HOST_PATH, { recursive: true });
+    await cleanupAddTestLibrary();
   });
-  expect(section).toBeInstanceOf(MovieSection);
-  expect(section.title).toBe(TEST_ADD_LIBRARY_NAME);
-  expect(section.type).toBe('movie');
-  expect(section.locations.map(location => location.path)).toEqual([TEST_ADD_LIBRARY_PLEX_PATH]);
-  await section.delete();
-  await expect(library.section(TEST_ADD_LIBRARY_NAME)).rejects.toThrow();
+
+  afterAll(async () => {
+    await cleanupAddTestLibrary();
+    await rm(TEST_ADD_LIBRARY_HOST_PATH, { recursive: true, force: true });
+  });
+
+  it('should create and delete a temporary movie section', async () => {
+    const library = await plex.library();
+    const section = await library.add({
+      name: TEST_ADD_LIBRARY_NAME,
+      type: 'movie',
+      agent: 'tv.plex.agents.movie',
+      scanner: 'Plex Movie',
+      locations: TEST_ADD_LIBRARY_PLEX_PATH,
+      preferences: {
+        enableBIFGeneration: false,
+      },
+    });
+    expect(section).toBeInstanceOf(MovieSection);
+    expect(section.title).toBe(TEST_ADD_LIBRARY_NAME);
+    expect(section.type).toBe('movie');
+    expect(section.locations.map(location => location.path)).toEqual([TEST_ADD_LIBRARY_PLEX_PATH]);
+    await section.delete();
+    await expect(library.section(TEST_ADD_LIBRARY_NAME)).rejects.toThrow();
+  });
 });
 
 it('should search for all unwatched movies', async () => {

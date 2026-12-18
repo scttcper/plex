@@ -1,3 +1,5 @@
+// @module-tag unit
+
 import { expect, it } from 'vitest';
 
 // Import a model module before anything else so it starts the circular import chain, the same

@@ -20,7 +20,6 @@ import type {
 
 import { PartialPlexObject } from './partialPlexObject.ts';
 
-/** Common transcoder parameters; Plex and plugins can accept additional parameters. */
 /** Playback states reported to Plex. */
 export type PlaybackState = 'playing' | 'paused' | 'stopped' | 'buffering';
 
@@ -36,6 +35,7 @@ export interface UpdateTimelineOptions extends UpdateProgressOptions {
   duration?: number;
 }
 
+/** Common transcoder parameters. Plex and plugins can accept additional parameters. */
 export interface StreamUrlOptions {
   /** Common values include hls and dash. Defaults to hls. */
   protocol?: string;
@@ -50,11 +50,7 @@ export interface StreamUrlOptions {
   [parameter: string]: string | number | boolean | undefined;
 }
 
-/**
- * This is a general place to store functions specific to media that is Playable.
- * Things were getting mixed up a bit when dealing with Shows, Season, Artists,
- * Albums which are all not playable.
- */
+/** Media that can be streamed or added to a play queue, such as movies, episodes and tracks. */
 export abstract class Playable extends PartialPlexObject {
   /** Whether the active session is live TV. */
   declare live?: boolean;

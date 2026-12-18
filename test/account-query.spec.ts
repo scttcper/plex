@@ -1,3 +1,5 @@
+// @module-tag unit
+
 import { ofetch } from 'ofetch';
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 

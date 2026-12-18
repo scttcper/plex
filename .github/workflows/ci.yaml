@@ -6,42 +6,66 @@ on:
       - master
   pull_request:
 
-# Every run claims a test server on the same Plex account, so runs go one at a time across all
-# branches. `queue: max` keeps every waiting run instead of cancelling the older pending one, so a
-# queued master push (which triggers the release) can't be dropped by a PR push.
-concurrency:
-  group: ${{ github.workflow }}
-  queue: max
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      PLEXAPI_AUTH_SERVER_BASEURL: http://127.0.0.1:32400
-      PLEX_CONTAINER: plexinc/pms-docker
-      PLEX_CONTAINER_TAG: latest
+    strategy:
+      matrix:
+        node: [24, 26]
     steps:
-      # https://github.com/actions/checkout
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # https://github.com/pnpm/action-setup
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # https://github.com/actions/setup-node
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version: ${{ matrix.node }}
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
 
       - name: lint
+        if: matrix.node == 26
         run: pnpm run lint
 
       - name: build and check public declarations
         run: |
           node --run build
           node --run test:types
+
+      - name: build API documentation
+        if: matrix.node == 26
+        run: pnpm run build:docs
+
+      - run: node --run test:unit
+
+  plex:
+    needs: build
+    # Forks and Dependabot do not receive the Plex account token.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    # Only one server can claim the shared account at a time. Keep queued master pushes.
+    concurrency:
+      group: ${{ github.workflow }}-plex
+      queue: max
+    env:
+      PLEXAPI_AUTH_SERVER_BASEURL: http://127.0.0.1:32400
+      PLEX_CONTAINER: plexinc/pms-docker
+      PLEX_CONTAINER_TAG: latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
 
       # The tag is a multi-arch manifest list, so read its digest header instead of a config digest.
       - name: Get PMS Docker image digest
@@ -75,7 +99,7 @@ jobs:
 
       - name: Cache PMS Docker image
         id: docker-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/docker/plexinc
           key: ${{ runner.os }}-docker-pms-${{ steps.docker-digest.outputs.digest }}
@@ -92,13 +116,11 @@ jobs:
         run: |
           docker load -i ~/.cache/docker/${{ env.PLEX_CONTAINER }}-${{ env.PLEX_CONTAINER_TAG }}.tar
 
-      - name: Set Plex credentials
-        run: |
-          echo "PLEXAPI_AUTH_SERVER_TOKEN=${{ secrets.PLEXAPI_AUTH_SERVER_TOKEN }}" >> $GITHUB_ENV
-
       - name: Bootstrap Plex server
         id: bootstrap
         timeout-minutes: 8
+        env:
+          PLEXAPI_AUTH_SERVER_TOKEN: ${{ secrets.PLEXAPI_AUTH_SERVER_TOKEN }}
         run: |
           for attempt in 1 2 3; do
             if pnpm run bootstraptest -- --advertise-ip ${{ env.PLEXAPI_AUTH_SERVER_BASEURL }} --docker-tag ${{ env.PLEX_CONTAINER_TAG }} --server-wait-timeout-seconds 180 --server-connect-timeout-ms 5000; then
@@ -107,17 +129,21 @@ jobs:
 
             echo "Bootstrap attempt ${attempt} failed"
             pnpm run teardowntest || true
-            docker rm -f "$(docker ps -q --latest)" || true
+            docker rm -f "plex-test-${PLEX_CONTAINER_TAG}" || true
             sleep 3
           done
 
           echo "Bootstrap failed after 3 attempts"
           exit 1
 
-      - name: test
-        run: pnpm run test
+      - name: Run Plex tests
+        env:
+          PLEXAPI_AUTH_SERVER_TOKEN: ${{ secrets.PLEXAPI_AUTH_SERVER_TOKEN }}
+        run: node --run test -- --tagsFilter '!unit'
 
       # Runs even when tests fail so the account doesn't collect stale test servers.
       - name: Unlink PMS from MyPlex account
         if: ${{ always() && steps.bootstrap.outcome != 'skipped' }}
+        env:
+          PLEXAPI_AUTH_SERVER_TOKEN: ${{ secrets.PLEXAPI_AUTH_SERVER_TOKEN }}
         run: pnpm run teardowntest

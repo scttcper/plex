@@ -115,6 +115,10 @@ for (const hub of hubs) {
 }
 ```
 
+To restrict the results to movies in one library, use
+`plex.search('Arnold', { sectionId: section.key, mediatype: 'movie' })`.
+The same section filter applies when `hub.items()` loads additional pages.
+
 ###### Example 4: List all episodes of a tv show.
 
 ```ts
@@ -139,6 +143,95 @@ const topMovies = await section.search({ sort: 'rating:desc', maxresults: 10 });
 const bestMovies = await Playlist.create(plex, 'Best Movies', { items: topMovies });
 ```
 
+###### Example 6: Read and update a Plex watchlist
+
+The watchlist belongs to your Plex account. You can use it without connecting to a media server.
+
+```ts
+const movies = await account.watchlist({ type: 'movie', sort: 'watchlistedAt:desc' });
+const [movie] = await account.searchDiscover({ query: 'Dune', type: 'movie', limit: 1 });
+if (movie && !(await movie.onWatchlist())) {
+  await movie.addToWatchlist();
+}
+```
+
+Use `await movie.removeFromWatchlist()` to remove an item. The account methods
+`addToWatchlist()` and `removeFromWatchlist()` also accept arrays of movies or shows.
+
+###### Example 7: Handle a webhook
+
+Use `PlexWebhookPayload` for the decoded JSON in the `payload` field of a
+[Plex webhook](https://support.plex.tv/articles/115002267687-webhooks/).
+Your HTTP handler is responsible for parsing and validating the multipart request.
+
+```ts
+import type { PlexWebhookPayload } from '@ctrl/plex';
+
+function handleWebhook({ event, Metadata, Player }: PlexWebhookPayload) {
+  if (event === 'media.play' && Metadata) {
+    console.log(Metadata.title, Player?.title);
+  }
+}
+```
+
+###### Example 8: Look up library items by rating key
+
+Use numeric rating keys from your server, either as numbers or decimal strings.
+Pass `libtype` to check the returned type and narrow the TypeScript result.
+
+```ts
+const movie = await plex.fetchItem('42', { libtype: 'movie' });
+const items = await plex.fetchItems([42, '73']);
+const movies = await plex.fetchItems([42, '73'], { libtype: 'movie' });
+```
+
+`fetchItem()` throws `NotFound` for a missing key or a type mismatch.
+`fetchItems()` skips those entries and groups large requests into batches.
+
+To get library models directly from Continue Watching, use
+`await plex.continueWatching({ hydrate: true })`. Calling
+`await plex.continueWatching()` returns the raw Plex rows.
+
+###### Example 9: Download one version or one part
+
+`movie.download()` streams the first version by default. Pass `{ allVersions: true }`
+to include every version, or choose a specific entry from `movie.media`.
+Consume each stream before advancing the iterator. Repeated filenames within
+one download get a numeric suffix.
+
+```ts
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+
+const movie = await plex.fetchItem('42', { libtype: 'movie' });
+const version = movie.media.find(media => media.videoResolution === '1080');
+if (version) {
+  for await (const { filename, body } of version.download()) {
+    await pipeline(body, createWriteStream(filename, { flags: 'wx' }));
+  }
+}
+```
+
+For a single file, `await part.download()` returns one `MediaDownload`.
+Consume its `body` or call `await body.cancel()` to release the connection.
+Both forms accept an `AbortSignal` through `{ signal }`.
+
+###### Example 10: Read metadata agent settings
+
+Plex scopes built-in agent settings to a media type. Use `plex.agents('movie')`
+or `section.agents()` to supply it. An unscoped built-in agent returns an empty
+settings list.
+
+```ts
+const agents = await plex.agents('movie');
+const agent = agents.find(item => item.identifier === 'tv.plex.agents.movie');
+if (agent) {
+  console.log(agent.languageCodes);
+  const settings = await agent.settings();
+  console.log(settings.find(setting => setting.id === 'country')?.enumValues);
+}
+```
+
 ### Upgrading from v7
 
 v8 is a large release. The full list is in the release notes, the changes most likely to affect you:
@@ -154,42 +247,48 @@ v8 is a large release. The full list is in the release notes, the changes most l
 - Audio `art` and `thumb` are server paths, use `artUrl` / `thumbUrl` for token URLs.
 - plex.tv devices come from the JSON API, `MyPlexDevice.id` is a number.
 
-### Differences from python plex client
+### Differences from the Python Plex client
 
-JS is a different language and some methods of the api were not possible.
-Chaining functions with requests must be awaited mostly individually. Constructors in JS don't typically make requests
-and accessing properties normally cannot make requests either. Methods take options objects instead of python style
-keyword arguments, and responses are requested as JSON.
+Methods that make requests return promises or async iterators. Reading a
+property never fetches metadata. Check `item.isPartialObject` and call
+`await item.reload()` when you need the full record. Methods use options
+objects for named arguments. The client generally requests JSON and uses XML
+for agent discovery to preserve all language codes.
 
 ### Testing
 
-Tests are run against a real instance of plex.
-
-Create a plex account just for testing, using a real account will break everything. Put its credentials in a `.env`
-file at the root of the repo, the tests and scripts load it automatically.
+Run the build, public declaration checks and unit tests without Plex credentials.
 
 ```sh
-PLEX_USERNAME=email
-PLEX_PASSWORD=password
+node --run build
+node --run test:types
+node --run test:unit
+```
+
+Mark new test files that run without Plex with `// @module-tag unit`. CI runs these
+tests on Node.js 24 and 26 for every pull request, including forks.
+
+The full suite modifies a real Plex server. Use a dedicated test account and server.
+Put the account token in a `.env` file at the repo root. Tests and scripts load it automatically.
+Tests use the server at `http://localhost:32400` by default. Set `PLEXAPI_AUTH_SERVER_BASEURL`
+to use a different fixture. The test account must own that server.
+
+```sh
 PLEXAPI_AUTH_SERVER_TOKEN=token
 ```
 
-Setup test content (once)
-
-```sh
-pnpm run add-media
-```
-
-Run tests
+Once the test server is set up as described below, run the suite.
 
 ```sh
 pnpm test
 ```
 
-Post testing, remove plex server from account. Warning this is destructive. Do not use this on a real plex account.
+Keep the server linked for repeat runs. To retire a test server, list the owned servers
+and pass the exact identifier of the one you want to unlink.
 
 ```sh
 pnpm run test-cleanup
+pnpm run test-cleanup -- --server-id 'replace-with-server-identifier'
 ```
 
 ### Running tests locally

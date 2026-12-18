@@ -1,3 +1,5 @@
+// @module-tag unit
+
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import { AccountOptOut, GeoLocation } from '../src/account-settings.ts';
@@ -8,7 +10,7 @@ import { MyPlexAccount, MyPlexUser } from '../src/myplex.ts';
 import { Playlist } from '../src/playlist.ts';
 import { Agent } from '../src/search.ts';
 import { PlexServer } from '../src/server.ts';
-import { Settings, type SettingResponse } from '../src/settings.ts';
+import { Setting, Settings, type SettingResponse } from '../src/settings.ts';
 import { Episode, Movie } from '../src/video.ts';
 
 import { first } from './assertions.ts';
@@ -308,7 +310,89 @@ describe('metadata additions', () => {
     });
     expect(agent.mediaTypes).toHaveLength(2);
     expect(first(agent.mediaTypes).languageCodes).toEqual(['en', 'fr']);
-    expect(agent.languageCode).toBe('en');
+    expect(agent.languageCodes).toEqual(['en', 'fr']);
+  });
+
+  it('reads built-in agent settings using the requested media type even when hasPrefs is false', async () => {
+    const server = new PlexServer('http://localhost:32400', 'test');
+    const query = vi
+      .spyOn(server, 'query')
+      .mockResolvedValueOnce({
+        MediaContainer: {
+          Agent: [
+            {
+              id: 1,
+              identifier: 'tv.plex.agents.movie',
+              hasPrefs: false,
+              Language: { code: 'en' },
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        MediaContainer: {
+          Setting: [{ ...setting, id: 'country', enumValues: 'US:United States|CA:Canada' }],
+        },
+      });
+    const agent = first(await server.agents('movie'));
+    expect(agent.mediaType).toBe(1);
+    expect(agent.languageCodes).toEqual(['en']);
+    const country = first(await agent.settings());
+    expect(country).toBeInstanceOf(Setting);
+    expect(country.enumValues).toEqual({ US: 'United States', CA: 'Canada' });
+    expect(query.mock.calls).toEqual([
+      [{ path: '/system/agents?mediaType=1', headers: { accept: 'application/xml' } }],
+      [{ path: '/library/sections/prefs?agent=tv.plex.agents.movie&type=1' }],
+    ]);
+  });
+
+  it('requests XML to preserve repeated agent languages and converts XML attributes', async () => {
+    const server = new PlexServer('http://localhost:32400', 'test');
+    const request = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(
+          '<MediaContainer><Agent id="1" identifier="tv.plex.agents.movie" hasPrefs="0" primary="1">' +
+            '<Language code="en"/><Language code="fr"/></Agent></MediaContainer>',
+          { headers: { 'content-type': 'application/xml' } },
+        ),
+      );
+    try {
+      const agent = first(await server.agents(1));
+      expect(new Headers(first(request.mock.calls)[1]?.headers).get('accept')).toBe(
+        'application/xml',
+      );
+      expect(agent.languageCodes).toEqual(['en', 'fr']);
+      expect(agent.id).toBe(1);
+      expect(agent.primary).toBe(true);
+      expect(agent.hasPrefs).toBe(false);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it('avoids the plug-in endpoint for unscoped built-in agents', async () => {
+    const server = new PlexServer('http://localhost:32400', 'test');
+    const query = vi.spyOn(server, 'query');
+    const agent = new Agent(server, { id: 1, identifier: 'tv.plex.agents.movie' });
+    expect(await agent.settings()).toEqual([]);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('parses XML settings for existing plug-in agents', async () => {
+    const server = new PlexServer('http://localhost:32400', 'test');
+    const query = vi
+      .spyOn(server, 'query')
+      .mockResolvedValue(
+        '<MediaContainer><Setting id="local" type="bool" default="0" value="1"/></MediaContainer>',
+      );
+    const agent = new Agent(
+      server,
+      { id: -1, identifier: 'com.example.plugin' },
+      '/system/agents?mediaType=1',
+    );
+    expect(first(await agent.settings()).value).toBe(true);
+    expect(query).toHaveBeenCalledExactlyOnceWith({ path: '/:/plugins/com.example.plugin/prefs' });
   });
 });
 

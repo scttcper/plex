@@ -38,8 +38,10 @@ interface OptimizationTargetTagData {
   tag: string;
 }
 
+/** @inline */
 type OptimizationResolution = `${number}x${number}`;
 
+/** @inline */
 interface OptimizationStatus {
   itemsCompleteCount: number;
   itemsCount: number;
@@ -48,6 +50,7 @@ interface OptimizationStatus {
   totalSize: number;
 }
 
+/** @inline */
 interface OptimizationMediaSettings {
   advancedSubtitles: string;
   maxVideoBitrate?: number;
@@ -57,17 +60,20 @@ interface OptimizationMediaSettings {
   videoResolution?: OptimizationResolution;
 }
 
+/** @inline */
 interface OptimizationPolicy {
   scope: 'all' | 'count';
   unwatched: boolean;
   value?: number;
 }
 
+/** @inline */
 interface OptimizationLocation {
   librarySectionID: number;
   uri: string;
 }
 
+/** @inline */
 interface OptimizationDevice {
   profile: string;
 }

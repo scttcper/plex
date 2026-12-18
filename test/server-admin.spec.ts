@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
   Agent,
+  Setting,
   ServerFile,
   ServerPath,
   type PlexServer,
@@ -85,6 +86,8 @@ describe('Server Admin Methods', () => {
   it('should get continueWatching (may be empty)', async () => {
     const items = await plex.continueWatching();
     expect(Array.isArray(items)).toBe(true);
+    const models = await plex.continueWatching({ hydrate: true });
+    expect(models.map(item => item.ratingKey)).toEqual(items.map(item => item.ratingKey));
   });
 
   it('should get server agents', async () => {
@@ -95,7 +98,19 @@ describe('Server Admin Methods', () => {
     expect(photoAgents[0]).toBeInstanceOf(Agent);
     expect(photoAgents.map(agent => agent.identifier)).toContain('tv.plex.agents.none');
     expect(first(photoAgents).name).toBe('Plex Personal Media');
-    expect(typeof first(photoAgents).languageCode).toBe('string');
+    expect(typeof first(first(photoAgents).languageCodes)).toBe('string');
+  });
+
+  it('reads country choices from the built-in movie agent', async () => {
+    const agents = await plex.agents('movie');
+    const movie = agents.find(agent => agent.identifier === 'tv.plex.agents.movie');
+    assertDefined(movie);
+    expect(movie.mediaType).toBe(1);
+    expect(movie.languageCodes.length).toBeGreaterThan(1);
+    const country = (await movie.settings()).find(setting => setting.id === 'country');
+    assertDefined(country);
+    expect(country).toBeInstanceOf(Setting);
+    expect(country.enumValues).toBeDefined();
   });
 
   it('should browse server folders and files', async () => {

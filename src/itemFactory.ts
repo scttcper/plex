@@ -3,22 +3,15 @@ import { Playable } from './base/playable.ts';
 import type { PlexObject } from './base/plexObject.ts';
 import type { PlexItemData } from './baseFunctionality.ts';
 import { Unsupported } from './exceptions.ts';
+import type { LibraryItemMap } from './library.ts';
 import { Photo, Photoalbum } from './photo.ts';
 import type { PlexServer } from './server.ts';
-import type { Class } from './util.ts';
+import { plexItemType, type Class } from './util.ts';
 import { Clip, Episode, Movie, Season, Show } from './video.ts';
 
-export type HydratedPlexItem =
-  | Album
-  | Artist
-  | Clip
-  | Episode
-  | Movie
-  | Photo
-  | Photoalbum
-  | Season
-  | Show
-  | Track;
+/** @inline */
+type PlexItemType = Exclude<keyof LibraryItemMap, 'collection'>;
+export type HydratedPlexItem = LibraryItemMap[PlexItemType];
 
 // Built on first use. The model modules import each other, so reading these classes while
 // the modules are still evaluating can see them before they are defined.
@@ -36,7 +29,7 @@ function itemClassesByType(): Record<string, Class<HydratedPlexItem>> {
     season: Season,
     show: Show,
     track: Track,
-  };
+  } satisfies { [K in PlexItemType]: Class<LibraryItemMap[K]> };
   return itemClasses;
 }
 
@@ -47,11 +40,11 @@ export function classForPlexType(type: string): Class<HydratedPlexItem> | undefi
 
 export function createPlexItem(
   server: PlexServer,
-  data: { type?: unknown },
+  data: { type?: unknown; key?: unknown },
   initpath?: string,
   parent?: PlexObject,
 ): HydratedPlexItem {
-  const type = typeof data.type === 'string' ? data.type : '';
+  const type = plexItemType(data);
   const Cls = classForPlexType(type);
   if (!Cls) {
     throw new Unsupported(`Unsupported Plex item type: ${String(data.type)}`);

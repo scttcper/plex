@@ -448,10 +448,7 @@ export class Artist extends Audio {
   }
 
   /**
-   * Returns the Track that matches the specified criteria.
-   * @param title Title of the track.
-   * @param album Album name (required if title not specified).
-   * @param track Track number (required if title not specified).
+   * Find a track by title or by album name and track number.
    */
   async track(
     args: { title: string } | { album: string; track: number },
@@ -513,17 +510,10 @@ export class Artist extends Audio {
    */
   override _loadData(data: ArtistData): void {
     super._loadData(data);
-    const albumSortInt = data.albumSort ? Number.parseInt(String(data.albumSort), 10) : Number.NaN;
-    this.albumSort = Number.isNaN(albumSortInt) ? -1 : albumSortInt;
-    const audienceRatingFloat =
-      data.audienceRating !== undefined
-        ? Number.parseFloat(String(data.audienceRating))
-        : Number.NaN;
-    this.audienceRating = Number.isNaN(audienceRatingFloat) ? undefined : audienceRatingFloat;
+    this.albumSort = parseOptionalNumber(data.albumSort) ?? -1;
+    this.audienceRating = parseOptionalNumber(data.audienceRating);
     this.key = data.key?.replace('/children', '');
-    const ratingFloat =
-      data.rating !== undefined ? Number.parseFloat(String(data.rating)) : Number.NaN;
-    this.rating = Number.isNaN(ratingFloat) ? undefined : ratingFloat;
+    this.rating = parseOptionalNumber(data.rating);
     this.theme = data.theme;
     this.countries = data.Country?.map(d => new Country(this.server, d, undefined, this));
     this.genres = data.Genre?.map(d => new Genre(this.server, d, undefined, this));

@@ -24,6 +24,14 @@ export interface MetadataContainer<T extends { Metadata: unknown }> {
 
 export type PlexBoolean = boolean | 0 | 1 | '0' | '1' | 'false' | 'true';
 
+/** Plex also labels photo albums as photos, with a key pointing to their children. */
+export function plexItemType(data: { type?: unknown; key?: unknown }): string {
+  if (data.type === 'photo' && typeof data.key === 'string' && data.key.endsWith('/children')) {
+    return 'photoalbum';
+  }
+  return typeof data.type === 'string' ? data.type : '';
+}
+
 /** Parse an optional numeric Plex value. Missing and non-numeric values become undefined. */
 export function parseOptionalNumber(value: unknown): number | undefined {
   if (value === undefined || value === null || value === '') {
@@ -164,4 +172,11 @@ export function parsePlexXml(text: string): Record<string, unknown> {
   }
 
   return xmlParser.parse(text) as Record<string, unknown>;
+}
+
+/** Agent endpoints may return XML or JSON regardless of the requested format. */
+export function readMediaContainer<T>(response: MediaContainer<T> | string): T {
+  return typeof response === 'string'
+    ? (parsePlexXml(response).MediaContainer as T)
+    : response.MediaContainer;
 }

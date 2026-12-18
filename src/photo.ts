@@ -8,6 +8,7 @@ import {
   type PlexItemConstructor,
   type PlexItemData,
 } from './baseFunctionality.ts';
+import { downloadPart, downloadParts, type MediaDownload } from './download.ts';
 import { NotFound } from './exceptions.ts';
 import { Field, Image, Tag } from './media.ts';
 import type {
@@ -24,16 +25,9 @@ import {
   type MediaContainer,
   parseOptionalDate,
   parseOptionalNumber,
+  plexItemType,
 } from './util.ts';
 import { Clip } from './video.ts';
-
-function isAlbumMetadata(item: Record<string, unknown>): boolean {
-  return item.type === 'photo' && String(item.key ?? '').endsWith('/children');
-}
-
-function isPhotoMetadata(item: Record<string, unknown>): boolean {
-  return item.type === 'photo' && !isAlbumMetadata(item);
-}
 
 async function fetchPhotoChildren<T>({
   cls,
@@ -101,7 +95,7 @@ export class Photoalbum extends PartialPlexObject {
     return fetchPhotoChildren<Photoalbum>({
       cls: Photoalbum,
       containerKeys: ['Directory'],
-      fallback: isAlbumMetadata,
+      fallback: item => plexItemType(item) === 'photoalbum',
       key,
       options,
       parent: this,
@@ -122,7 +116,7 @@ export class Photoalbum extends PartialPlexObject {
     return fetchPhotoChildren<Photo>({
       cls: Photo,
       containerKeys: ['Photo'],
-      fallback: isPhotoMetadata,
+      fallback: item => plexItemType(item) === 'photo',
       key,
       options,
       parent: this,
@@ -199,6 +193,14 @@ export class PhotoMedia extends PlexObject {
   declare videoProfile?: string;
   declare width?: number;
 
+  // Keep the key available even if the weakly referenced parent is collected.
+  readonly #metadataKey = this.parent?.deref()?.key;
+
+  /** Stream just this version's original files, in part order. */
+  download({ signal }: { signal?: AbortSignal } = {}): AsyncGenerator<MediaDownload, void> {
+    return downloadParts(this.server, this.parts, { metadataKey: this.#metadataKey, signal });
+  }
+
   protected override _loadData(data: PhotoMediaData): void {
     this.aspectRatio = parseOptionalNumber(data.aspectRatio);
     this.bitrate = parseOptionalNumber(data.bitrate);
@@ -227,6 +229,13 @@ export class PhotoPart extends PlexObject {
   declare id?: number;
   declare size?: number;
   declare videoProfile?: string;
+
+  readonly #metadataKey = this.parent?.deref()?.parent?.deref()?.key;
+
+  /** Stream this original file. Consume or cancel the returned body when done. */
+  download({ signal }: { signal?: AbortSignal } = {}): Promise<MediaDownload> {
+    return downloadPart(this.server, this, { metadataKey: this.#metadataKey, signal });
+  }
 
   originalUrl(): string | undefined {
     return this.key ? this.server.url(this.key, { includeToken: true }).toString() : undefined;

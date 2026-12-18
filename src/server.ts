@@ -2,12 +2,21 @@ import { FetchError, ofetch } from 'ofetch';
 
 import { AlertListener, type AlertListenerOptions } from './alert.ts';
 import type { AlertTypes } from './alert.types.ts';
-import { fetchItems } from './baseFunctionality.ts';
+import { buildQueryKey, fetchItems, findItems } from './baseFunctionality.ts';
 import { PlexClient } from './client.ts';
 import { BASE_HEADERS, TIMEOUT, X_PLEX_CONTAINER_SIZE } from './config.ts';
 import { BadRequest, NotFound } from './exceptions.ts';
-import { Collections, Hub, Library, type CreateCollectionOptions } from './library.ts';
+import {
+  Collections,
+  Hub,
+  Library,
+  type CreateCollectionOptions,
+  type HubSearchOptions,
+  type LibraryItemMap,
+  type LibrarySearchItem,
+} from './library.ts';
 import type { LibraryRootResponse } from './library.types.ts';
+import { fetchLibrarySearchItems } from './libraryItems.ts';
 import { MyPlexAccount, MyPlexUser } from './myplex.ts';
 import {
   Conversion,
@@ -20,7 +29,8 @@ import {
 import { Playlist, type CreatePlaylistOptions, type PlaylistContentType } from './playlist.ts';
 import { PlayQueue } from './playqueue.ts';
 import type { CreatePlayQueueOptions, PlayQueueSource } from './playqueue.types.ts';
-import { Agent, SEARCHTYPES } from './search.ts';
+import { Agent, SEARCHTYPES, searchType } from './search.ts';
+import type { AgentData } from './search.types.ts';
 import type {
   ServerAccount,
   ServerIdentity,
@@ -57,13 +67,31 @@ import type {
   PlexTranscodeSessionData,
 } from './session.types.ts';
 import { type SettingResponse, Settings } from './settings.ts';
-import { parsePlexBoolean, encodeBase64, type MediaContainer } from './util.ts';
+import { parsePlexBoolean, encodeBase64, type MediaContainer, readMediaContainer } from './util.ts';
 
 export interface ServerBrowseOptions {
   /** Server-visible path or a ServerPath object returned by browse(). Omit to browse roots. */
   path?: string | ServerPath;
   /** Include files in addition to directories. Defaults to true. */
   includeFiles?: boolean;
+}
+
+export interface ServerSearchOptions extends HubSearchOptions {
+  /** Return only results belonging to this library section. */
+  sectionId?: string | number;
+}
+
+export interface MetadataLookupOptions {
+  /** Only return items of this Plex type. */
+  libtype?: keyof LibraryItemMap;
+}
+
+function metadataId(key: string | number): string {
+  const id = String(key);
+  if (!/^\d+$/.test(id) || (typeof key === 'number' && !Number.isSafeInteger(key))) {
+    throw new BadRequest('Expected a numeric Plex rating key.');
+  }
+  return id;
 }
 
 export interface ServerPlaylistsOptions {
@@ -279,6 +307,58 @@ export class PlexServer {
     await this.query({ path: entry.historyKey, method: 'delete' });
   }
 
+  /** Look up a library item by rating key. Throws NotFound if missing or of a different type. */
+  async fetchItem<T extends keyof LibraryItemMap>(
+    ratingKey: string | number,
+    options: { libtype: T },
+  ): Promise<LibraryItemMap[T]>;
+  async fetchItem(
+    ratingKey: string | number,
+    options?: MetadataLookupOptions,
+  ): Promise<LibrarySearchItem>;
+  async fetchItem(
+    ratingKey: string | number,
+    options: MetadataLookupOptions = {},
+  ): Promise<LibrarySearchItem> {
+    const [item] = await this.fetchItems([ratingKey], options);
+    if (!item) {
+      throw new NotFound(
+        `Unable to find ${options.libtype ?? 'item'} with rating key "${ratingKey}".`,
+      );
+    }
+    return item;
+  }
+
+  /** Fetch mixed library items in batches. Missing keys and nonmatching types are omitted. */
+  async fetchItems<T extends keyof LibraryItemMap>(
+    ratingKeys: ReadonlyArray<string | number>,
+    options: { libtype: T },
+  ): Promise<Array<LibraryItemMap[T]>>;
+  async fetchItems(
+    ratingKeys: ReadonlyArray<string | number>,
+    options?: MetadataLookupOptions,
+  ): Promise<LibrarySearchItem[]>;
+  async fetchItems(
+    ratingKeys: ReadonlyArray<string | number>,
+    { libtype }: MetadataLookupOptions = {},
+  ): Promise<LibrarySearchItem[]> {
+    const ids = ratingKeys.map(metadataId);
+    const results: LibrarySearchItem[] = [];
+    for (let offset = 0; offset < ids.length; offset += X_PLEX_CONTAINER_SIZE) {
+      const batch = ids.slice(offset, offset + X_PLEX_CONTAINER_SIZE);
+      const key = buildQueryKey(`/library/metadata/${batch.join(',')}`);
+      try {
+        results.push(...(await fetchLibrarySearchItems(this, key, { libtype })));
+      } catch (error) {
+        // Plex returns 404 only when every key in this batch is missing.
+        if (!(error instanceof FetchError && error.statusCode === 404)) {
+          throw error;
+        }
+      }
+    }
+    return results;
+  }
+
   /** Resolve a session or history entry back to its current library metadata. */
   async source(item: {
     ratingKey?: string | number;
@@ -458,13 +538,20 @@ export class PlexServer {
     });
   }
 
-  async agents(mediaType?: number | string) {
+  /** List metadata agents, optionally by media type name or numeric Plex type. */
+  async agents(mediaType?: number | string): Promise<Agent[]> {
     let key = '/system/agents';
-    if (mediaType) {
-      key += `?mediaType=${mediaType}`;
+    if (mediaType !== undefined) {
+      const type = Object.hasOwn(SEARCHTYPES, mediaType) ? searchType(mediaType) : mediaType;
+      key += `?${new URLSearchParams({ mediaType: String(type) })}`;
     }
 
-    return fetchItems<Agent>(this, key, undefined, Agent, this);
+    // Plex JSON collapses repeated Language and MediaType elements to the last entry.
+    const response = await this.query<MediaContainer<{ Agent?: AgentData[] }> | string>({
+      path: key,
+      headers: { accept: 'application/xml' },
+    });
+    return findItems(readMediaContainer(response).Agent, undefined, Agent, this, this, key);
   }
 
   async connect(): Promise<void> {
@@ -506,46 +593,9 @@ export class PlexServer {
     return this._library;
   }
 
-  /**
-   * Returns a list of media items or filter categories from the resulting
-   * `Hub Search <https://www.plex.tv/blog/seek-plex-shall-find-leveling-web-app/>`_
-   * against all items in your Plex library. This searches genres, actors, directors,
-   * playlists, as well as all the obvious media titles. It performs spell-checking
-   * against your search terms (because KUROSAWA is hard to spell). It also provides
-   * contextual search results. So for example, if you search for 'Pernice', it’ll
-   * return 'Pernice Brothers' as the artist result, but we’ll also go ahead and
-   * return your most-listened to albums and tracks from the artist. If you type
-   * 'Arnold' you’ll get a result for the actor, but also the most recently added
-   * movies he’s in.
-   * @param query Query to use when searching your library.
-   * @param options Search options.
-   */
-  async search(
-    query: string,
-    {
-      mediatype,
-      limit,
-    }: {
-      /** Optionally limit your search to the specified media type. */
-      mediatype?: keyof typeof SEARCHTYPES;
-      /** Optionally limit to the specified number of results per Hub. */
-      limit?: number;
-    } = {},
-  ): Promise<Hub[]> {
-    const params: Record<string, string> = { query };
-
-    if (mediatype) {
-      params.section = SEARCHTYPES[mediatype].toString();
-    }
-
-    if (limit) {
-      params.limit = limit.toString();
-    }
-
-    const url = new URL('/hubs/search', this.baseurl);
-    url.search = new URLSearchParams(params).toString();
-    const hubs = await fetchItems<Hub>(this, url.pathname + url.search, undefined, Hub, this);
-    return hubs;
+  /** Search across Plex hubs, optionally restricted to a media type or library section. */
+  async search(query: string, { sectionId, ...options }: ServerSearchOptions = {}): Promise<Hub[]> {
+    return Hub.search(this, query, { ...options, section: sectionId });
   }
 
   /**
@@ -616,8 +666,8 @@ export class PlexServer {
     }
 
     const url = this.url(path);
-    if (!url.toString().includes('xml')) {
-      requestHeaders.accept = 'application/json';
+    if (!url.toString().includes('xml') && !requestHeaders.Accept) {
+      requestHeaders.accept ??= 'application/json';
     }
 
     const response = await ofetch<T>(url.toString(), {
@@ -804,9 +854,19 @@ export class PlexServer {
     return this.url('/photo/:/transcode', { includeToken: true, params });
   }
 
-  /** Returns items from the Continue Watching hub. */
-  async continueWatching(): Promise<ContinueWatchingItemData[]> {
+  /** Return raw Continue Watching rows by default, or library models with `hydrate: true`. */
+  async continueWatching(options: { hydrate: true }): Promise<LibrarySearchItem[]>;
+  async continueWatching(options?: { hydrate?: false }): Promise<ContinueWatchingItemData[]>;
+  async continueWatching(options: {
+    hydrate?: boolean;
+  }): Promise<LibrarySearchItem[] | ContinueWatchingItemData[]>;
+  async continueWatching({ hydrate = false } = {}): Promise<
+    LibrarySearchItem[] | ContinueWatchingItemData[]
+  > {
     const key = '/hubs/continueWatching/items';
+    if (hydrate) {
+      return fetchLibrarySearchItems(this, buildQueryKey(key));
+    }
     const data = await this.query<MediaContainer<{ Metadata?: ContinueWatchingItemData[] }>>({
       path: key,
     });

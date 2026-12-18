@@ -61,14 +61,14 @@ export interface CreateSmartPlaylistOptions {
   /**
    * Smart playlists only, a string of comma separated sort fields
    * or a list of sort fields in the format ``column:dir``.
-   * See {@link Section.search}  for more info.
+   * See {@link LibrarySection.search} for supported sort fields.
    */
   sort?: string;
   /** Smart playlists only, override the section's default media type. */
   libtype?: PlaylistItemLibtype;
   /**
    * Smart playlists only, a dictionary of advanced filters.
-   * See {@link Section.search}  for more info.
+   * See {@link LibrarySection.search} for supported filters.
    */
   filters?: AdvancedSearchFilters;
   /** Additional validated library search options. */

@@ -984,9 +984,8 @@ export class MyPlexAccount {
   }
 
   /**
-   * Returns a str, a new "claim-token", which you can use to register your new Plex Server instance to your account.
-   * @link https://hub.docker.com/r/plexinc/pms-docker/
-   * @link https://www.plex.tv/claim/
+   * Get a [claim token](https://www.plex.tv/claim/) to register a new Plex server
+   * with your account, including a [Docker instance](https://hub.docker.com/r/plexinc/pms-docker/).
    */
   async claimToken(): Promise<string> {
     const url = 'https://plex.tv/api/claim/token.json';
@@ -2132,6 +2131,7 @@ export class MyPlexDevice {
   }
 }
 
+/** @inline */
 interface SharedLibrarySectionData {
   id?: string;
   key?: string;

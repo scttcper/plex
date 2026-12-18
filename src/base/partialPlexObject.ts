@@ -20,6 +20,7 @@ import type { Extra } from '../video.ts';
 
 import { PlexObject } from './plexObject.ts';
 
+/** A library item whose full metadata can be fetched with `reload()`. */
 export abstract class PartialPlexObject extends PlexObject {
   override _INCLUDES = {
     checkFiles: 0,
@@ -266,29 +267,48 @@ export abstract class PartialPlexObject extends PlexObject {
     await this.server.query({ path: key, method: 'put' });
   }
 
-  /**
-   * load full data / reload the data for this object from this.key.
-   */
+  /** Reload this item's metadata, keeping its previous load status if the request fails. */
   override async reload(ekey?: string, args?: Record<string, boolean | number>): Promise<void> {
-    this._detailsKey = this._buildDetailsKey(args);
-    const key = ekey ?? this._detailsKey ?? this.key;
+    const detailsKey = this._buildDetailsKey(args);
+    const key = ekey ?? detailsKey ?? this.key;
     if (!key) {
       throw new Error('Cannot reload an object not built from a URL');
     }
 
-    this.initpath = key;
     const data = await this.server.query<{ MediaContainer?: unknown }>({ path: key });
     this._loadFullData(data.MediaContainer ?? data);
+    this._detailsKey = detailsKey;
+    this.initpath = key;
   }
 
-  /**
-   * Retruns True if this is already a full object. A full object means all attributes
-   * were populated from the api path representing only this item. For example, the
-   * search result for a movie often only contain a portion of the attributes a full
-   * object (main url) for that movie would contain.
-   */
+  /** True if the loaded metadata includes all requested details, or the item has no key. */
   get isFullObject(): boolean {
-    return !this.key || (this._detailsKey || this.key) === this.initpath;
+    const expected = this._detailsKey ?? this.key;
+    if (!this.key || expected === this.initpath) {
+      return true;
+    }
+    if (!this.initpath) {
+      return false;
+    }
+    // Plex may reorder the requested includes or add more details to the response.
+    const details = URL.parse(expected, this.server.baseurl);
+    const loaded = URL.parse(this.initpath, this.server.baseurl);
+    if (
+      !details ||
+      !loaded ||
+      details.origin !== loaded.origin ||
+      details.pathname !== loaded.pathname
+    ) {
+      return false;
+    }
+    return details.searchParams
+      .entries()
+      .every(([name, value]) => loaded.searchParams.has(name, value));
+  }
+
+  /** True when the item still needs a full metadata request. */
+  get isPartialObject(): boolean {
+    return !this.isFullObject;
   }
 
   /**
@@ -470,14 +490,11 @@ export abstract class PartialPlexObject extends PlexObject {
   }
 
   /**
-   * Edit an object.
-   * @param changeObj Obj of settings to edit.
-   * Example:
-   *  {'type': 1,
-   *  'id': movie.ratingKey,
-   *  'title.value': 'New Title',
-   *  'collection[0].tag.tag': 'Super',
-   *  'collection.locked': 0}
+   * Edit an object using Plex field names.
+   * @example
+   * ```ts
+   * await movie.edit({ 'title.value': 'New Title', 'collection[0].tag.tag': 'Super' });
+   * ```
    */
   async edit(changes: Readonly<Record<string, string | number>>): Promise<void> {
     const changeObj = { ...changes };

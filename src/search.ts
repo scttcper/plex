@@ -1,8 +1,13 @@
 import { PlexObject } from './base/plexObject.ts';
-import { fetchItems } from './baseFunctionality.ts';
 import type { AgentMediaTypeData, AgentData, MatchSearchResult } from './search.types.ts';
-import { Setting } from './settings.ts';
-import { rsplit } from './util.ts';
+import { Setting, type SettingResponse } from './settings.ts';
+import {
+  type MediaContainer,
+  parseOptionalNumber,
+  parsePlexBoolean,
+  readMediaContainer,
+  rsplit,
+} from './util.ts';
 
 export class SearchResult extends PlexObject {
   static override TAG = 'SearchResult';
@@ -37,33 +42,47 @@ export class Agent extends PlexObject {
   declare name?: string;
   declare id?: number;
   declare mediaType?: number;
+  /** @deprecated Use languageCodes to read all advertised languages. */
   declare languageCode?: string;
   declare languageCodes: string[];
   declare mediaTypes: AgentMediaType[];
 
+  /** Built-in agents require a media type. Use server.agents('movie') or section.agents(). */
   async settings(): Promise<Setting[]> {
-    return fetchItems(
-      this.server,
-      `/:/plugins/${encodeURIComponent(this.identifier)}/prefs`,
-      undefined,
-      Setting,
-      this,
-    );
+    let path: string;
+    if (this.id !== undefined && this.id < 0) {
+      path = `/:/plugins/${encodeURIComponent(this.identifier)}/prefs`;
+    } else if (this.mediaType !== undefined) {
+      const params = new URLSearchParams({ agent: this.identifier, type: String(this.mediaType) });
+      path = `/library/sections/prefs?${params}`;
+    } else {
+      return [];
+    }
+
+    type AgentSettings = { Setting?: SettingResponse[] };
+    const response = await this.server.query<MediaContainer<AgentSettings> | string>({ path });
+    const data = readMediaContainer(response);
+    return (data.Setting ?? []).map(row => new Setting(this.server, row, path, this));
   }
 
   protected _loadData(data: AgentData) {
-    this.hasAttribution = data.hasAttribution;
-    this.hasPrefs = data.hasPrefs;
+    this.hasAttribution =
+      data.hasAttribution === undefined ? undefined : parsePlexBoolean(data.hasAttribution);
+    this.hasPrefs = parsePlexBoolean(data.hasPrefs);
     this.identifier = data.identifier;
-    this.primary = data.primary;
+    this.primary = data.primary === undefined ? undefined : parsePlexBoolean(data.primary);
     this.shortIdentifier = rsplit(this.identifier, '.', 1).at(-1) ?? this.identifier;
     const types = asArray(data.MediaType);
     this.mediaTypes = types.map(type => new AgentMediaType(this.server, type, undefined, this));
     this.languageCodes = asArray(data.Language).map(language => language.code);
+    if (this.languageCodes.length === 0) {
+      this.languageCodes = [...new Set(this.mediaTypes.flatMap(type => type.languageCodes))];
+    }
     this.name = data.name ?? types[0]?.name;
-    this.id = data.id;
-    this.mediaType = types[0]?.mediaType;
-    this.languageCode = this.languageCodes[0] ?? this.mediaTypes[0]?.languageCodes[0];
+    this.id = parseOptionalNumber(data.id);
+    const params = new URLSearchParams(this.initpath?.split('?')[1]);
+    this.mediaType = parseOptionalNumber(params.get('mediaType')) ?? this.mediaTypes[0]?.mediaType;
+    this.languageCode = this.languageCodes[0];
   }
 }
 
@@ -75,7 +94,7 @@ export class AgentMediaType extends PlexObject {
 
   protected _loadData(data: AgentMediaTypeData): void {
     this.name = data.name;
-    this.mediaType = data.mediaType;
+    this.mediaType = parseOptionalNumber(data.mediaType);
     this.languageCodes = asArray(data.Language).map(language => language.code);
   }
 }

@@ -1,12 +1,15 @@
+// @module-tag unit
+
 import { describe, expect, it, vi } from 'vitest';
 
-import { Track } from '../src/audio.ts';
+import { Artist, Track } from '../src/audio.ts';
+import { CommonSenseMedia } from '../src/media.ts';
 import { Playlist } from '../src/playlist.ts';
 import { PlayQueue } from '../src/playqueue.ts';
-import type { PlexServer } from '../src/server.ts';
+import { PlexServer } from '../src/server.ts';
 import { Movie } from '../src/video.ts';
 
-import { assertDefined } from './assertions.ts';
+import { assertDefined, itemAt } from './assertions.ts';
 
 const server = {} as PlexServer;
 
@@ -20,6 +23,60 @@ class CountingTrack extends Track {
 }
 
 describe('model hydration', () => {
+  it('keeps partial metadata eligible for retry after a failed or empty reload', async () => {
+    const plex = new PlexServer('http://localhost:32400', 'test');
+    const data = { key: '/library/metadata/1', type: 'movie' };
+    const item = new Movie(plex, data, '/library/sections/1/all');
+    const query = vi
+      .spyOn(plex, 'query')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ MediaContainer: { Metadata: [] } })
+      .mockResolvedValueOnce({ MediaContainer: { Metadata: [data] } });
+    await expect(item.reload()).rejects.toThrow('offline');
+    expect(item.isPartialObject).toBe(true);
+    await expect(item.reload()).rejects.toThrow('No metadata');
+    expect(item.isPartialObject).toBe(true);
+    expect(await item.hasCreditsMarker()).toBe(false);
+    expect(item.isFullObject).toBe(true);
+    expect(query).toHaveBeenCalledTimes(3);
+  });
+
+  it('accepts reordered detail parameters with extras but requires the requested values', async () => {
+    const plex = new PlexServer('http://localhost:32400', 'test');
+    const data = { key: '/library/metadata/1', type: 'movie' };
+    const query = vi
+      .spyOn(plex, 'query')
+      .mockResolvedValue({ MediaContainer: { Metadata: [data] } });
+    await new Movie(plex, data).reload();
+    const url = plex.url(itemAt(query.mock.calls, 0)[0].path);
+    url.searchParams.append('includeGuids', '1');
+    url.searchParams.sort();
+    const full = new Movie(plex, data, url.toString());
+    expect(full.isFullObject).toBe(true);
+    expect(await full.hasCreditsMarker()).toBe(false);
+    expect(query).toHaveBeenCalledTimes(1);
+    url.searchParams.set('includeMarkers', '0');
+    expect(new Movie(plex, data, url.toString()).isPartialObject).toBe(true);
+  });
+
+  it('preserves newest-first album sorting and defaults only missing or invalid values', () => {
+    const data = { key: '/library/metadata/1', type: 'artist' };
+    expect(new Artist(server, { ...data, albumSort: 0 }).albumSort).toBe(0);
+    expect(new Artist(server, { ...data, albumSort: '0' }).albumSort).toBe(0);
+    expect(new Artist(server, data).albumSort).toBe(-1);
+    expect(new Artist(server, { ...data, albumSort: '' }).albumSort).toBe(-1);
+  });
+
+  it('preserves zero values in Common Sense Media ratings', () => {
+    const media = new CommonSenseMedia(server, {
+      id: '42',
+      AgeRating: [{ age: '8', rating: 0, ratingCount: 0 }, {}],
+    });
+    expect(media.id).toBe(42);
+    expect(media.ageRatings[0]).toMatchObject({ age: 8, rating: 0, ratingCount: 0 });
+    expect(itemAt(media.ageRatings, 1).ratingCount).toBeUndefined();
+  });
+
   it('loads an audio model exactly once during construction', () => {
     CountingTrack.loadCount = 0;
 

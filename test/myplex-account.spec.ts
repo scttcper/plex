@@ -19,12 +19,8 @@ it('reads account users, pending invites, and sharing sections', async () => {
   const users = await account.users();
   const sentInvites = await account.pendingInvites({ includeReceived: false });
   const receivedInvites = await account.pendingInvites({ includeSent: false });
-  const resources = await account.resources();
-  const serverResource = resources.find(resource =>
-    resource.provides.split(',').includes('server'),
-  );
-  expect(serverResource).toBeDefined();
-  const sharingSections = await account.sharingSections(serverResource!.clientIdentifier);
+  assertDefined(plex.machineIdentifier);
+  const sharingSections = await account.sharingSections(plex.machineIdentifier);
   const watchlist = await account.watchlist({ limit: 1 });
   const webhooks = await account.webhooks();
   const library = await plex.library();

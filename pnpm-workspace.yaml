@@ -1,5 +1,11 @@
-allowBuilds:
-  esbuild: false
-
 packages:
   - tools/*
+
+minimumReleaseAge: 0
+
+# Remove both entries once TypeDoc supports minimatch 11 (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4).
+overrides:
+  'typedoc@0.28.20>minimatch': ^11.0.8
+
+patchedDependencies:
+  typedoc@0.28.20: patches/typedoc@0.28.20.patch

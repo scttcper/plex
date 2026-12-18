@@ -15,7 +15,7 @@ import type {
 } from './playqueue.types.ts';
 import type { PlexServer } from './server.ts';
 
-type QueueItem = Playable & { playQueueItemID?: number };
+export type QueueItem = Playable & { playQueueItemID?: number };
 type PlaylistLike = Playlist & { playlistType: string; ratingKey: string; type?: string };
 type PlayQueuePlayable = Playable & {
   key: string;

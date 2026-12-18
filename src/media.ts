@@ -1,5 +1,6 @@
 import { PlexObject } from './base/plexObject.ts';
 import { fetchItems } from './baseFunctionality.ts';
+import { downloadPart, downloadParts, type MediaDownload } from './download.ts';
 import { BadRequest } from './exceptions.ts';
 import type { HydratedPlexItem } from './itemFactory.ts';
 import type { Collections } from './library.ts';
@@ -139,6 +140,14 @@ export class Media extends PlexObject {
   /** Unique id of this media version, when Plex provides one. */
   declare uuid?: string;
 
+  // Keep the key available even if the weakly referenced parent is collected.
+  readonly #metadataKey = this.parent?.deref()?.key;
+
+  /** Stream just this version's original files, in part order. */
+  download({ signal }: { signal?: AbortSignal } = {}): AsyncGenerator<MediaDownload, void> {
+    return downloadParts(this.server, this.parts, { metadataKey: this.#metadataKey, signal });
+  }
+
   get isOptimizedVersion(): boolean {
     return this.proxyType === 42;
   }
@@ -216,6 +225,13 @@ export class MediaPart extends PlexObject {
   declare videoProfile?: string;
   declare streams: MediaPartStream[];
   declare exists?: boolean;
+
+  readonly #metadataKey = this.parent?.deref()?.parent?.deref()?.key;
+
+  /** Stream this original file. Consume or cancel the returned body when done. */
+  download({ signal }: { signal?: AbortSignal } = {}): Promise<MediaDownload> {
+    return downloadPart(this.server, this, { metadataKey: this.#metadataKey, signal });
+  }
 
   get hasPreviewThumbnails(): boolean {
     return this.indexes === 'sd';
@@ -488,7 +504,7 @@ export class SubtitleStream extends MediaPartStream {
   async setSelected(): Promise<void> {
     const parent = this.parent?.deref();
     if (!(parent instanceof MediaPart)) {
-      throw new Error('SubtitleStream must have a parent MediaPart');
+      throw new TypeError('SubtitleStream must have a parent MediaPart');
     }
     await parent.setSelectedSubtitleStream(this);
   }
@@ -782,7 +798,7 @@ export class CommonSenseMedia extends PlexObject {
       d => new AgeRating(this.server, d, undefined, this),
     );
     this.anyGood = data.anyGood;
-    this.id = data.id ? Number.parseInt(String(data.id), 10) : undefined;
+    this.id = parseOptionalNumber(data.id);
     this.key = data.key;
     this.oneLiner = data.oneLiner;
     this.parentalAdvisoryTopics = (data.ParentalAdvisoryTopic ?? []).map(
@@ -805,10 +821,10 @@ export class AgeRating extends PlexObject {
   declare type?: string;
 
   protected _loadData(data: AgeRatingData): void {
-    this.age = data.age ? Number.parseFloat(String(data.age)) : undefined;
+    this.age = parseOptionalNumber(data.age);
     this.ageGroup = data.ageGroup;
-    this.rating = data.rating ? Number.parseFloat(String(data.rating)) : undefined;
-    this.ratingCount = data.ratingCount ? Number.parseInt(String(data.ratingCount), 10) : undefined;
+    this.rating = parseOptionalNumber(data.rating);
+    this.ratingCount = parseOptionalNumber(data.ratingCount);
     this.type = data.type;
   }
 }
@@ -1053,7 +1069,7 @@ export class AudioStream extends MediaPartStream {
   async setSelected(): Promise<void> {
     const parent = this.parent?.deref();
     if (!(parent instanceof MediaPart)) {
-      throw new Error('AudioStream must have a parent MediaPart');
+      throw new TypeError('AudioStream must have a parent MediaPart');
     }
     await parent.setSelectedAudioStream(this);
   }
