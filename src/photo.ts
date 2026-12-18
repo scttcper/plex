@@ -25,16 +25,9 @@ import {
   type MediaContainer,
   parseOptionalDate,
   parseOptionalNumber,
+  plexItemType,
 } from './util.ts';
 import { Clip } from './video.ts';
-
-function isAlbumMetadata(item: Record<string, unknown>): boolean {
-  return item.type === 'photo' && String(item.key ?? '').endsWith('/children');
-}
-
-function isPhotoMetadata(item: Record<string, unknown>): boolean {
-  return item.type === 'photo' && !isAlbumMetadata(item);
-}
 
 async function fetchPhotoChildren<T>({
   cls,
@@ -102,7 +95,7 @@ export class Photoalbum extends PartialPlexObject {
     return fetchPhotoChildren<Photoalbum>({
       cls: Photoalbum,
       containerKeys: ['Directory'],
-      fallback: isAlbumMetadata,
+      fallback: item => plexItemType(item) === 'photoalbum',
       key,
       options,
       parent: this,
@@ -123,7 +116,7 @@ export class Photoalbum extends PartialPlexObject {
     return fetchPhotoChildren<Photo>({
       cls: Photo,
       containerKeys: ['Photo'],
-      fallback: isPhotoMetadata,
+      fallback: item => plexItemType(item) === 'photo',
       key,
       options,
       parent: this,

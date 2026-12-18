@@ -86,6 +86,8 @@ describe('Server Admin Methods', () => {
   it('should get continueWatching (may be empty)', async () => {
     const items = await plex.continueWatching();
     expect(Array.isArray(items)).toBe(true);
+    const models = await plex.continueWatching({ hydrate: true });
+    expect(models.map(item => item.ratingKey)).toEqual(items.map(item => item.ratingKey));
   });
 
   it('should get server agents', async () => {

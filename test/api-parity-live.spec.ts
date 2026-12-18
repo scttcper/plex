@@ -5,7 +5,9 @@ import { beforeAll, expect, it } from 'vitest';
 import {
   AgentMediaType,
   GeoLocation,
-  type Movie,
+  Movie,
+  NotFound,
+  Show,
   type MovieSection,
   type MyPlexAccount,
   type PlexServer,
@@ -46,6 +48,32 @@ it('finds system accounts and devices by ID', async () => {
     systemAccount.accountID,
   );
   expect((await server.systemDevice(device.deviceID)).deviceID).toBe(device.deviceID);
+});
+
+it('looks up mixed library models by rating key and omits missing keys', async () => {
+  const library = await server.library();
+  const show = first(await library.search({ title: 'Silicon Valley', libtype: 'show' }));
+  assertDefined(show.ratingKey);
+  assertDefined(movie.ratingKey);
+  const match = await server.fetchItem(movie.ratingKey, { libtype: 'movie' });
+  expect(match).toBeInstanceOf(Movie);
+  expect(match.title).toBe(movie.title);
+  const items = await server.fetchItems([show.ratingKey, 2_147_483_647, Number(movie.ratingKey)]);
+  expect(items).toHaveLength(2);
+  expect(items[0]).toBeInstanceOf(Show);
+  expect(items[1]).toBeInstanceOf(Movie);
+  await expect(server.fetchItem(2_147_483_647)).rejects.toBeInstanceOf(NotFound);
+});
+
+it('keeps hub search results inside the requested library', async () => {
+  const library = await server.library();
+  const movies = await library.section('Movies');
+  const shows = await library.section('TV Shows');
+  const results = await server.search('Bunny', { sectionId: movies.key, mediatype: 'movie' });
+  expect(results).toHaveLength(1);
+  expect(first(await first(results).items())).toBeInstanceOf(Movie);
+  const other = await shows.hubSearch('Bunny', { mediatype: 'movie' });
+  expect((await Promise.all(other.map(hub => hub.items()))).flat()).toEqual([]);
 });
 
 it('reads metadata preferences and loaded optional flags', async () => {

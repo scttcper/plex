@@ -12,7 +12,7 @@ import {
   type QueryParamValue,
 } from './baseFunctionality.ts';
 import { BadRequest, NotFound, Unsupported } from './exceptions.ts';
-import { classForPlexType, createPlexItem } from './itemFactory.ts';
+import { classForPlexType } from './itemFactory.ts';
 import type {
   CommonData,
   CollectionData,
@@ -37,6 +37,7 @@ import type {
   SectionsDirectory,
   SectionsResponse,
 } from './library.types.ts';
+import { createLibrarySearchItem, fetchLibrarySearchItems } from './libraryItems.ts';
 import {
   Collection,
   Country,
@@ -823,10 +824,11 @@ export interface ManagedHubVisibilityOptions {
   shared?: boolean;
 }
 
-type RequireAtLeastOne<T> = {
-  [K in keyof T]-?: Required<Pick<T, K>> & Partial<Omit<T, K>>;
-}[keyof T];
-export type ManagedHubVisibilityChanges = RequireAtLeastOne<ManagedHubVisibilityOptions>;
+/** At least one visibility setting must be supplied. */
+export type ManagedHubVisibilityChanges = {
+  [K in keyof ManagedHubVisibilityOptions]-?: Required<Pick<ManagedHubVisibilityOptions, K>> &
+    Omit<ManagedHubVisibilityOptions, K>;
+}[keyof ManagedHubVisibilityOptions];
 export type SectionAdvancedSettings = Record<string, SettingValue>;
 export type LibrarySectionHistoryOptions = Omit<HistoryOptions, 'librarySectionId'>;
 /**
@@ -875,12 +877,28 @@ export type LibrarySectionAllOptions = Omit<Partial<SearchArgs>, 'libtype' | 'ma
 };
 
 export type SectionType = Movie | Show | Artist | Album | Track | Photoalbum;
-export type LibrarySearchItem = SectionType | Season | Episode | Clip | Photo | Collections;
+/** Library models keyed by the type used in metadata lookups. */
+export type LibraryItemMap = {
+  album: Album;
+  artist: Artist;
+  clip: Clip;
+  collection: Collections;
+  episode: Episode;
+  movie: Movie;
+  photo: Photo;
+  photoalbum: Photoalbum;
+  season: Season;
+  show: Show;
+  track: Track;
+};
+export type LibrarySearchItem = LibraryItemMap[keyof LibraryItemMap];
 export type HubItem = LibrarySearchItem | Playlist;
 export type RatingKeyItem = { ratingKey?: number | string };
 /** Library item added to a regular collection. Plex picks the collection type from `type`. */
 export type CollectionItem = RatingKeyItem & { type?: string };
-type SearchTagValue = { id: number | string; tag?: string } | { id?: number | string; tag: string };
+export type SearchTagValue =
+  | { id: number | string; tag?: string }
+  | { id?: number | string; tag: string };
 export type SearchFilterPrimitive =
   | boolean
   | Date
@@ -900,7 +918,7 @@ export type AdvancedSearchFilters = {
   and?: AdvancedSearchFilters[];
   or?: AdvancedSearchFilters[];
 };
-type LibraryItemParent = {
+export type LibraryItemParent = {
   key?: number | string;
   librarySectionID?: number | string;
   parent?: WeakRef<LibraryItemParent>;
@@ -912,27 +930,9 @@ export type EditableLibraryItem = LibrarySearchItem & {
   title?: string;
   type?: string;
 };
-export type SearchClassForLibtype<T extends Libtype> = T extends 'movie'
-  ? Movie
-  : T extends 'show'
-    ? Show
-    : T extends 'season'
-      ? Season
-      : T extends 'episode'
-        ? Episode
-        : T extends 'artist'
-          ? Artist
-          : T extends 'album'
-            ? Album
-            : T extends 'track'
-              ? Track
-              : T extends 'photoalbum'
-                ? Photoalbum
-                : T extends 'photo'
-                  ? Photo
-                  : T extends 'clip'
-                    ? Clip
-                    : SectionType;
+export type SearchClassForLibtype<T extends Libtype> = T extends keyof LibraryItemMap
+  ? LibraryItemMap[T]
+  : SectionType;
 type SearchBuildResult = {
   key: string;
   localFilters: Record<string, ItemFilterValue>;
@@ -941,7 +941,6 @@ type SplitSearchFilters = {
   localFilters: Record<string, ItemFilterValue>;
   serverFilters: SearchParamEntry[];
 };
-type CollectionItemClass<T extends RatingKeyItem> = Class<T>;
 type ParsedFilterField = {
   field: string;
   libtype?: Libtype;
@@ -1058,7 +1057,7 @@ async function libraryTagItems(tag: LibraryTagItems & PlexObject): Promise<Libra
     throw new BadRequest(`Key is not defined for this tag: ${tag.tag}`);
   }
 
-  return fetchLibrarySearchItems(tag.server, buildQueryKey(key), tag);
+  return fetchLibrarySearchItems(tag.server, buildQueryKey(key), { parent: tag });
 }
 
 function withLibraryTagItems<T extends MediaTag | LibraryMediaTag>(
@@ -1200,27 +1199,6 @@ function classForLibtype(libtype?: string): Class<LibrarySearchItem> | undefined
   return libtype && isLibtype(libtype)
     ? (classForPlexType(libtype) as Class<LibrarySearchItem> | undefined)
     : undefined;
-}
-
-function createLibrarySearchItem(
-  server: PlexServer,
-  data: LibrarySearchMetadata,
-  parent?: PlexObject,
-): LibrarySearchItem {
-  if (data.type === 'collection') {
-    return new Collections(server, data as unknown as CollectionData, undefined, parent);
-  }
-
-  return createPlexItem(server, data, undefined, parent) as LibrarySearchItem;
-}
-
-async function fetchLibrarySearchItems(
-  server: PlexServer,
-  key: string,
-  parent?: PlexObject,
-): Promise<LibrarySearchItem[]> {
-  const items = await fetchItems<LibrarySearchMetadata>(server, key);
-  return items.map(item => createLibrarySearchItem(server, item, parent));
 }
 
 function createHubItem<T extends HubItem>(
@@ -1627,14 +1605,7 @@ export abstract class LibrarySection<SType extends RatingKeyItem = SectionType> 
     return fetchItem(this.server, key, { Guid__id__iexact: guid }, this.SECTION_TYPE, this);
   }
 
-  /**
-   * Returns the Plex Web URL for the library.
-   *
-   * @param base The base URL before the fragment (``#!``).
-   *    Default is https://app.plex.tv/desktop.
-   * @param tab The library tab (recommended, library, collections, playlists, timeline).
-   * @param key A hub key.
-   */
+  /** Return the Plex Web URL for the library. */
   getWebURL({
     base,
     tab,
@@ -1878,23 +1849,8 @@ export abstract class LibrarySection<SType extends RatingKeyItem = SectionType> 
   /**
    * Returns section-scoped hub search results.
    */
-  async hubSearch(query: string, { mediatype, limit }: HubSearchOptions = {}): Promise<Hub[]> {
-    const params: Record<string, string> = {
-      includeCollections: '1',
-      includeExternalMedia: '1',
-      query,
-      sectionId: this.key.toString(),
-    };
-    if (limit !== undefined) {
-      params.limit = limit.toString();
-    }
-
-    if (mediatype !== undefined) {
-      params.section = SEARCHTYPES[mediatype].toString();
-    }
-
-    const key = `/hubs/search?${new URLSearchParams(params).toString()}`;
-    return fetchItems<Hub>(this.server, key, undefined, Hub, this);
+  async hubSearch(query: string, options: HubSearchOptions = {}): Promise<Hub[]> {
+    return Hub.search(this.server, query, { ...options, section: this });
   }
 
   /**
@@ -2019,7 +1975,7 @@ export abstract class LibrarySection<SType extends RatingKeyItem = SectionType> 
    */
   async onDeck(): Promise<LibrarySearchItem[]> {
     const key = this._buildQueryKey(`/library/sections/${this.key}/onDeck`);
-    return fetchLibrarySearchItems(this.server, key, this);
+    return fetchLibrarySearchItems(this.server, key, { parent: this });
   }
 
   /**
@@ -2027,7 +1983,7 @@ export abstract class LibrarySection<SType extends RatingKeyItem = SectionType> 
    */
   async continueWatching(): Promise<LibrarySearchItem[]> {
     const key = this._buildQueryKey(`/hubs/sections/${this.key}/continueWatching/items`);
-    return fetchLibrarySearchItems(this.server, key, this);
+    return fetchLibrarySearchItems(this.server, key, { parent: this });
   }
 
   /**
@@ -3334,6 +3290,48 @@ export class ManagedHub extends PlexObject {
 export class Hub extends PlexObject {
   static override TAG = 'Hub';
 
+  /** Search Plex hubs across the server or within a section. */
+  static async search<T extends RatingKeyItem>(
+    server: PlexServer,
+    query: string,
+    {
+      section,
+      mediatype,
+      limit,
+    }: HubSearchOptions & { section?: LibrarySection<T> | string | number } = {},
+  ): Promise<Hub[]> {
+    const sectionId = section instanceof LibrarySection ? section.key : section;
+    const params = new URLSearchParams();
+    if (sectionId !== undefined) {
+      params.set('includeCollections', '1');
+      params.set('includeExternalMedia', '1');
+    }
+    params.set('query', query);
+    if (sectionId !== undefined) {
+      params.set('sectionId', String(sectionId));
+    }
+    if (limit !== undefined) {
+      params.set('limit', String(limit));
+    }
+    if (mediatype !== undefined) {
+      params.set('section', String(SEARCHTYPES[mediatype]));
+    }
+    const hubs = await fetchItems(
+      server,
+      `/hubs/search?${params}`,
+      mediatype === undefined ? undefined : { type: mediatype },
+      Hub,
+      section instanceof LibrarySection ? section : server,
+    );
+    // PMS can use sectionId as a ranking hint and still include other sections.
+    if (sectionId !== undefined) {
+      for (const hub of hubs) {
+        hub.scopeToSection(String(sectionId));
+      }
+    }
+    return hubs;
+  }
+
   declare key: string;
   declare context?: string;
   declare hubKey?: string;
@@ -3350,8 +3348,17 @@ export class Hub extends PlexObject {
   declare random: boolean;
   declare Directory?: SearchResultContainer['Directory'];
   declare Metadata?: SearchResultContainer['Metadata'];
-  declare private _metadata?: LibrarySearchMetadata[];
   declare private _items?: HubItem[];
+  private searchSectionId?: string;
+
+  private scopeToSection(sectionId: string): void {
+    this.searchSectionId = sectionId;
+    const matches = (item: { librarySectionID?: string | number }) =>
+      String(item.librarySectionID ?? this.librarySectionID) === sectionId;
+    this.Metadata = this.Metadata?.filter(matches);
+    this.Directory = this.Directory?.filter(matches);
+    this.size = (this.Metadata?.length ?? 0) + (this.Directory?.length ?? 0);
+  }
 
   /**
    * Return items from this hub.
@@ -3364,21 +3371,24 @@ export class Hub extends PlexObject {
   async items<T extends HubItem>(Cls: Class<T>): Promise<T[]>;
   async items<T extends HubItem>(Cls?: Class<T>): Promise<HubItem[] | T[]> {
     if (this.more && this.key) {
-      const data = await this.server.query<MediaContainer<{ Metadata?: LibrarySearchMetadata[] }>>({
-        path: this._buildQueryKey(this.key),
-      });
-      this._metadata = data.MediaContainer.Metadata ?? [];
+      this.Metadata = await fetchItems<LibrarySearchMetadata>(
+        this.server,
+        this._buildQueryKey(this.key),
+      );
       this._items = undefined;
       this.more = false;
-      this.size = this._metadata.length;
+      this.size = this.Metadata.length;
+      if (this.searchSectionId !== undefined) {
+        this.scopeToSection(this.searchSectionId);
+      }
     }
 
     if (Cls) {
-      return (this._metadata ?? []).map(item => createHubItem(this.server, item, this, Cls));
+      return (this.Metadata ?? []).map(item => createHubItem(this.server, item, this, Cls));
     }
 
     if (!this._items) {
-      this._items = (this._metadata ?? []).map(item => createHubItem(this.server, item, this));
+      this._items = (this.Metadata ?? []).map(item => createHubItem(this.server, item, this));
     }
 
     return this._items as T[];
@@ -3390,7 +3400,7 @@ export class Hub extends PlexObject {
       return parent as Section;
     }
 
-    const sectionID = this.librarySectionID;
+    const sectionID = this.searchSectionId ?? this.librarySectionID;
     if (!sectionID) {
       throw new NotFound(`Unable to find library section for hub "${this.title}".`);
     }
@@ -3413,7 +3423,6 @@ export class Hub extends PlexObject {
     this.random = parsePlexBoolean(data.random);
     this.Directory = data.Directory;
     this.Metadata = data.Metadata;
-    this._metadata = data.Metadata ?? [];
     this._items = undefined;
   }
 }
@@ -3502,14 +3511,14 @@ export class Collections<
   declare labels: Label[];
   declare ultraBlurColors?: UltraBlurColorsData;
 
-  private readonly itemClass?: CollectionItemClass<CollectionVideoType>;
+  private readonly itemClass?: Class<CollectionVideoType>;
 
   constructor(
     server: PlexServer,
     data: CollectionData,
     initpath?: string,
     parent?: PlexObject,
-    itemClass?: CollectionItemClass<CollectionVideoType>,
+    itemClass?: Class<CollectionVideoType>,
   ) {
     super(server, data, initpath, parent);
     this.itemClass = itemClass ?? collectionItemClassFromParent(parent);
@@ -3606,8 +3615,7 @@ export class Collections<
     // Music collections hold artists, albums, or tracks, so the subtype is more
     // specific than the section listing class.
     const itemClass =
-      (classForLibtype(this.subtype) as CollectionItemClass<CollectionVideoType> | undefined) ??
-      this.itemClass;
+      (classForLibtype(this.subtype) as Class<CollectionVideoType> | undefined) ?? this.itemClass;
     if (!itemClass) {
       throw new Error('Cannot fetch collection items without a collection item class.');
     }
@@ -3732,11 +3740,7 @@ export class Collections<
   }
 
   /**
-   * Create a new regular (non-smart) collection.
-   * @param server The PlexServer instance.
-   * @param title Title of the new collection.
-   * @param section The library section to create the collection in.
-   * @param items Items to add to the collection. They must share a Plex `type`.
+   * Create a collection from items of the same Plex type or a smart collection from a search.
    */
   static async create<T extends RatingKeyItem = SectionType>(
     server: PlexServer,
@@ -3867,10 +3871,8 @@ export class Collections<
 
 function collectionItemClassFromParent<T extends RatingKeyItem>(
   parent?: PlexObject,
-): CollectionItemClass<T> | undefined {
-  return parent instanceof LibrarySection
-    ? (parent.SECTION_TYPE as CollectionItemClass<T>)
-    : undefined;
+): Class<T> | undefined {
+  return parent instanceof LibrarySection ? (parent.SECTION_TYPE as Class<T>) : undefined;
 }
 
 /** Plex creates an empty collection when `type` does not match the items, so it comes from them. */
