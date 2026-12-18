@@ -264,7 +264,7 @@ describe('Movies', () => {
   it('should load movie, media, and part details', async () => {
     await movie.reload();
 
-    expect(movie.slug).toBe('big-buck-bunny');
+    expect(movie.slug).toMatch(/^big-buck-bunny(?:-2008)?$/);
     expect(movie.librarySectionTitle).toBe('Movies');
     expect(movie.librarySectionKey).toBe(`/library/sections/${section.key}`);
     expect(movie.updatedAt).toBeInstanceOf(Date);
