@@ -79,6 +79,29 @@ it('streams an original file and stops without downloading the entire video', as
   }
 });
 
+it('streams a selected version and individual part without saving the movie', async () => {
+  const version = first(movie.media);
+  const part = first(version.parts);
+  const downloads = version.download();
+  try {
+    const next = await downloads.next();
+    assert(next.done === false);
+    expect(next.value.key).toBe(movie.key);
+    expect(next.value.filename).toBe(part.file?.split('/').at(-1));
+  } finally {
+    await downloads.return();
+  }
+  const file = await part.download();
+  const reader = file.body.getReader();
+  try {
+    expect(file.key).toBe(movie.key);
+    expect((await reader.read()).value?.byteLength).toBeGreaterThan(0);
+  } finally {
+    await reader.cancel();
+    reader.releaseLock();
+  }
+});
+
 it('reads account ping, IP, location, and online-source preferences', async () => {
   expect(await account.ping()).toBe(true);
   expect(typeof (await account.publicIP())).toBe('string');

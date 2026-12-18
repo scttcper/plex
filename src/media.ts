@@ -1,5 +1,6 @@
 import { PlexObject } from './base/plexObject.ts';
 import { fetchItems } from './baseFunctionality.ts';
+import { downloadPart, downloadParts, type MediaDownload } from './download.ts';
 import { BadRequest } from './exceptions.ts';
 import type { HydratedPlexItem } from './itemFactory.ts';
 import type { Collections } from './library.ts';
@@ -139,6 +140,14 @@ export class Media extends PlexObject {
   /** Unique id of this media version, when Plex provides one. */
   declare uuid?: string;
 
+  // Keep the key available even if the weakly referenced parent is collected.
+  readonly #metadataKey = this.parent?.deref()?.key;
+
+  /** Stream just this version's original files, in part order. */
+  download({ signal }: { signal?: AbortSignal } = {}): AsyncGenerator<MediaDownload, void> {
+    return downloadParts(this.server, this.parts, { metadataKey: this.#metadataKey, signal });
+  }
+
   get isOptimizedVersion(): boolean {
     return this.proxyType === 42;
   }
@@ -216,6 +225,13 @@ export class MediaPart extends PlexObject {
   declare videoProfile?: string;
   declare streams: MediaPartStream[];
   declare exists?: boolean;
+
+  readonly #metadataKey = this.parent?.deref()?.parent?.deref()?.key;
+
+  /** Stream this original file. Consume or cancel the returned body when done. */
+  download({ signal }: { signal?: AbortSignal } = {}): Promise<MediaDownload> {
+    return downloadPart(this.server, this, { metadataKey: this.#metadataKey, signal });
+  }
 
   get hasPreviewThumbnails(): boolean {
     return this.indexes === 'sd';

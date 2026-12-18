@@ -11,19 +11,24 @@ export interface DownloadOptions {
 }
 
 export interface MediaDownload {
-  /** Original filename without any server directory components. */
+  /** Basename, numbered when a name repeats within the same download. */
   filename: string;
-  /** Metadata item this file belongs to. */
+  /** Metadata key, or the part key when downloading a detached part. */
   key: string;
-  /** Consume this stream before requesting the next file. */
+  /** Consume or cancel this stream before requesting the next file. */
   body: ReadableStream<Uint8Array>;
+}
+
+interface DownloadPart {
+  key?: string;
+  file?: string;
 }
 
 interface DownloadMetadata {
   key?: string;
   title?: string;
   type?: string;
-  Media?: Array<{ Part?: Array<{ key?: string; file?: string }> }>;
+  Media?: Array<{ Part?: DownloadPart[] }>;
 }
 
 interface DownloadContainer {
@@ -36,12 +41,85 @@ interface DownloadContainer {
   Photo?: DownloadMetadata[];
 }
 
+interface PartOptions {
+  metadataKey?: string;
+  signal?: AbortSignal;
+}
+
+/** Open one original file. The caller owns the stream. */
+export async function downloadPart(
+  server: PlexServer,
+  part: DownloadPart,
+  { metadataKey, signal }: PartOptions,
+): Promise<MediaDownload> {
+  signal?.throwIfAborted();
+  if (!part.key) {
+    throw new BadRequest('Downloading a media part requires a part key.');
+  }
+  const url = server.url(part.key);
+  if (url.origin !== new URL(server.baseurl).origin) {
+    throw new BadRequest('Download URL must belong to the Plex server.');
+  }
+  url.searchParams.set('download', '1');
+  const basename = win32.basename(part.file ?? '');
+  const filename =
+    !basename || basename === '.' || basename === '..'
+      ? win32.basename(url.pathname) || 'download'
+      : basename;
+  return {
+    filename,
+    key: metadataKey ?? part.key,
+    body: await server.stream(url.toString(), { signal }),
+  };
+}
+
+function uniqueFilename(filename: string, filenames: Set<string>): string {
+  const { name, ext } = win32.parse(filename);
+  let candidate = filename;
+  for (let i = 2; filenames.has(candidate); i++) {
+    candidate = `${name} - ${i}${ext}`;
+  }
+  filenames.add(candidate);
+  return candidate;
+}
+
+export async function* downloadParts(
+  server: PlexServer,
+  parts: readonly DownloadPart[],
+  { metadataKey, signal, filenames = new Set<string>() }: PartOptions & { filenames?: Set<string> },
+): AsyncGenerator<MediaDownload, void> {
+  signal?.throwIfAborted();
+  for (const part of parts) {
+    if (!part.key) {
+      continue;
+    }
+    const controller = new AbortController();
+    let file: MediaDownload | undefined;
+    try {
+      file = await downloadPart(server, part, {
+        metadataKey,
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+      });
+      file.filename = uniqueFilename(file.filename, filenames);
+      yield file;
+    } finally {
+      // Also stop a fetch when the caller still holds a reader lock.
+      controller.abort();
+      if (file && !file.body.locked) {
+        // An errored/aborted body can reject cancellation during cleanup.
+        await file.body.cancel().catch(() => {});
+      }
+    }
+  }
+}
+
 /** Stream original files for an item or its descendants without buffering them in memory. */
 export async function* downloadMedia(
   item: PartialPlexObject,
   options: DownloadOptions = {},
 ): AsyncGenerator<MediaDownload, void> {
   const visited = new Set<string>();
+  const filenames = new Set<string>();
   const server = item.server;
   async function* visit(path: string): AsyncGenerator<MediaDownload, void> {
     options.signal?.throwIfAborted();
@@ -52,37 +130,15 @@ export async function* downloadMedia(
     for await (const metadata of downloadMetadata(server, path, options.signal)) {
       if (metadata.Media?.length) {
         const media = options.allVersions ? metadata.Media : metadata.Media.slice(0, 1);
-        for (const part of media.flatMap(version => version.Part ?? [])) {
-          options.signal?.throwIfAborted();
-          if (!part.key) {
-            continue;
-          }
-          const url = server.url(part.key);
-          if (url.origin !== new URL(server.baseurl).origin) {
-            throw new BadRequest('Download URL must belong to the Plex server.');
-          }
-          url.searchParams.set('download', '1');
-          const controller = new AbortController();
-          const signal = options.signal
-            ? AbortSignal.any([options.signal, controller.signal])
-            : controller.signal;
-          let body: ReadableStream<Uint8Array> | undefined;
-          try {
-            body = await server.stream(url.toString(), { signal });
-            yield {
-              filename: win32.basename(part.file ?? part.key),
-              key: metadata.key ?? path,
-              body,
-            };
-          } finally {
-            // Also stop a fetch when the caller still holds a reader lock.
-            controller.abort();
-            if (body && !body.locked) {
-              // An errored/aborted body can reject cancellation during cleanup.
-              await body.cancel().catch(() => {});
-            }
-          }
-        }
+        yield* downloadParts(
+          server,
+          media.flatMap(version => version.Part ?? []),
+          {
+            metadataKey: metadata.key ?? path,
+            signal: options.signal,
+            filenames,
+          },
+        );
       } else if (metadata.key) {
         const base = metadata.key.replace(/\/(?:children|items)$/, '');
         const suffix = metadata.type === 'playlist' ? 'items' : 'children';
